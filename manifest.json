@@ -1,0 +1,16 @@
+{
+  "schema_version": "0.1.0-draft",
+  "id": null,
+  "title": "Хранитель опыта",
+  "owner": null,
+  "created_at": null,
+  "updated_at": null,
+  "license": null,
+  "permissions": {
+    "export_allowed": false,
+    "share_evidence": false,
+    "share_failures": false
+  },
+  "counts": {},
+  "checksum": null
+}

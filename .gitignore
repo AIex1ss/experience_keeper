@@ -1,0 +1,30 @@
+# Node
+node_modules/
+dist/
+build/
+.vite/
+*.log
+
+# Python (для бэкенда)
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Секреты
+.env
+.env.local
+.env.*.local
+
+# Редакторы
+.vscode/
+.idea/
+*.swp
+
+# Obsidian
+.obsidian/
+
+# ОС
+.DS_Store
+Thumbs.db
+desktop.ini
