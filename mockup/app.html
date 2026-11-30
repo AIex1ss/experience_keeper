@@ -1,0 +1,419 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1280">
+<title>Хранитель опыта — окно приложения</title>
+<style>
+  :root{
+    --paper:#F4F1EA;
+    --card:#FFFFFF;
+    --ink:#1E241F;
+    --muted:#6B7469;
+    --line:#E3DED3;
+    --green:#2E6B4E;
+    --green-soft:#E4EFE8;
+    --amber:#B8792A;
+    --amber-soft:#F8EEDC;
+    --radius:14px;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0;background:var(--paper);color:var(--ink);
+    font:15px/1.45 "Segoe UI",system-ui,-apple-system,sans-serif;
+    display:flex;
+  }
+
+  /* ---------- боковое меню ---------- */
+  .sidebar{
+    width:232px;flex:0 0 232px;height:100%;
+    background:var(--card);border-right:1px solid var(--line);
+    display:flex;flex-direction:column;
+  }
+  .brand{display:flex;align-items:center;gap:10px;padding:18px 18px 16px}
+  .brand-mark{
+    width:34px;height:34px;border-radius:9px;background:var(--green);
+    color:#fff;display:grid;place-items:center;font-size:16px;
+  }
+  .brand-title{font-weight:600;font-size:14px;line-height:1.2}
+  .brand-sub{color:var(--muted);font-size:11px}
+
+  nav{padding:6px 10px;display:grid;gap:2px}
+  .nav-item{
+    display:flex;align-items:center;gap:10px;width:100%;
+    text-align:left;font:inherit;font-size:14px;
+    padding:9px 10px;border:0;border-radius:9px;background:none;
+    color:var(--muted);cursor:pointer;
+  }
+  .nav-item:hover{background:#F7F5EF;color:var(--ink)}
+  .nav-item.active{background:var(--green-soft);color:var(--green);font-weight:600}
+  .nav-icon{width:18px;text-align:center;opacity:.9}
+
+  .sidebar-foot{
+    margin-top:auto;padding:14px 18px;border-top:1px solid var(--line);
+    font-size:12px;color:var(--muted);
+  }
+  .sidebar-foot b{display:block;color:var(--ink);font-size:13px}
+
+  /* ---------- контент ---------- */
+  .content{flex:1;min-width:0;height:100%;overflow:auto;padding:22px 26px}
+  .screen{display:none;max-width:1020px;margin:0 auto}
+  .screen.active{display:block}
+  .screen-head{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:16px}
+  h1{font-size:20px;margin:0;font-weight:600}
+  .hint{color:var(--muted);font-size:12.5px}
+
+  .card{
+    background:var(--card);border:1px solid var(--line);border-radius:var(--radius);
+    padding:16px;
+  }
+  .grid-2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  @media (max-width:900px){.grid-2{grid-template-columns:1fr}}
+
+  /* питомец */
+  .pet-hero{display:flex;gap:22px;align-items:center}
+  .pet-portrait{
+    width:150px;height:150px;flex:0 0 150px;border-radius:50%;
+    background:radial-gradient(circle at 50% 40%,#EFF7F1,#DCEBE0);
+    display:grid;place-items:center;
+  }
+  .pet-name{font-size:22px;font-weight:600;margin:0}
+  .pet-stage{display:inline-block;margin-top:6px;padding:3px 10px;border-radius:999px;
+    background:var(--green-soft);color:var(--green);font-size:12px;font-weight:600}
+  .bar{height:8px;border-radius:99px;background:#EDEAE2;overflow:hidden;margin-top:12px}
+  .bar > i{display:block;height:100%;background:var(--green);border-radius:99px}
+  .bar-label{display:flex;justify-content:space-between;color:var(--muted);font-size:12px;margin-top:6px}
+
+  .block-title{font-size:12px;text-transform:uppercase;letter-spacing:.6px;
+    color:var(--muted);margin:0 0 10px;font-weight:600}
+  .quality{display:grid;gap:9px}
+  .quality-row{display:grid;grid-template-columns:1fr 120px;align-items:center;gap:12px;font-size:13px}
+  .quality-row .bar{margin:0;height:6px}
+
+  /* чат */
+  .chat{display:flex;flex-direction:column;height:calc(100vh - 120px);min-height:420px}
+  .chat-scroll{flex:1;overflow:auto;display:flex;flex-direction:column;gap:12px;padding:4px 2px}
+  .msg{max-width:74%;padding:10px 14px;border-radius:14px;font-size:14px}
+  .msg-pet{align-self:flex-start;background:#F1F5F2;border-bottom-left-radius:4px}
+  .msg-user{align-self:flex-end;background:var(--green);color:#fff;border-bottom-right-radius:4px}
+  .msg-time{display:block;font-size:11px;opacity:.6;margin-top:5px}
+  .typing{color:var(--muted);font-size:13px;font-style:italic}
+  .composer{border-top:1px solid var(--line);padding-top:12px;display:grid;gap:10px}
+  .chips{display:flex;gap:8px;flex-wrap:wrap}
+  .chip{font-size:12px;padding:5px 10px;border-radius:99px;border:1px solid var(--line);
+    color:var(--muted);background:#FBF9F4;cursor:pointer}
+  .chip:hover{border-color:#CFC9BB;color:var(--ink)}
+  .input-row{display:flex;gap:10px}
+  .input-row textarea{flex:1;resize:none;height:46px;padding:12px;font:inherit;
+    border:1px solid var(--line);border-radius:10px;background:#FDFCF9}
+  .btn{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--ink);
+    padding:9px 16px;border-radius:10px;cursor:pointer}
+  .btn:hover{background:#FAF8F3}
+  .btn-primary{background:var(--green);border-color:var(--green);color:#fff}
+  .btn-primary:hover{background:#27593F}
+
+  /* знания */
+  .filters{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0}
+  .filter{font-size:12px;padding:5px 10px;border-radius:99px;border:1px solid var(--line);
+    background:#FBF9F4;color:var(--muted);cursor:pointer}
+  .filter.active{background:var(--green-soft);border-color:#BFDCCB;color:var(--green);font-weight:600}
+  .search{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:10px;
+    font:inherit;background:#FDFCF9}
+  .record{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:10px;display:grid;gap:6px}
+  .record-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .record-title{font-size:14px;font-weight:600}
+  .tag{font-size:11px;padding:2px 8px;border-radius:99px;background:var(--green-soft);color:var(--green);white-space:nowrap}
+  .tag-amber{background:var(--amber-soft);color:var(--amber)}
+  .record-body{font-size:13px;color:var(--muted)}
+  .record-foot{display:flex;align-items:center;justify-content:space-between;font-size:12px;color:var(--muted)}
+  .share{display:flex;align-items:center;gap:6px;cursor:pointer}
+  .share input{accent-color:var(--green)}
+
+  /* капсула */
+  .cap-row{display:flex;align-items:center;justify-content:space-between;gap:12px;
+    padding:11px 0;border-bottom:1px solid var(--line);font-size:14px}
+  .cap-row:last-child{border-bottom:0}
+  .cap-name{display:flex;align-items:center;gap:10px}
+  .cap-count{color:var(--muted);font-size:12px;margin-left:6px}
+  .switch{position:relative;width:40px;height:22px;flex:0 0 40px}
+  .switch input{opacity:0;width:0;height:0}
+  .switch span{position:absolute;inset:0;background:#DDD8CC;border-radius:99px;transition:.15s}
+  .switch span:before{content:"";position:absolute;width:16px;height:16px;left:3px;top:3px;
+    background:#fff;border-radius:50%;transition:.15s}
+  .switch input:checked + span{background:var(--green)}
+  .switch input:checked + span:before{transform:translateX(18px)}
+  .export-box{margin-top:16px;display:flex;align-items:center;justify-content:space-between;gap:12px;
+    background:var(--green-soft);border-radius:12px;padding:14px 16px;font-size:13.5px}
+
+  @media (max-width:1180px){html{zoom:.72}}
+</style>
+</head>
+<body>
+
+<aside class="sidebar">
+  <div class="brand">
+    <div class="brand-mark">◈</div>
+    <div>
+      <div class="brand-title">Хранитель опыта</div>
+      <div class="brand-sub">питомец, который учится</div>
+    </div>
+  </div>
+
+  <nav>
+    <button class="nav-item" data-screen="pet"><span class="nav-icon">◉</span>Питомец</button>
+    <button class="nav-item active" data-screen="chat"><span class="nav-icon">✎</span>Разговор</button>
+    <button class="nav-item" data-screen="knowledge"><span class="nav-icon">▤</span>Знания</button>
+    <button class="nav-item" data-screen="capsule"><span class="nav-icon">⬒</span>Капсула</button>
+    <button class="nav-item" data-screen="settings"><span class="nav-icon">⚙</span>Настройки</button>
+  </nav>
+
+  <div class="sidebar-foot">
+    <b>Тим</b>
+    Детёныш · опыт 12 из 40
+  </div>
+</aside>
+
+<main class="content">
+
+  <!-- ============ ПИТОМЕЦ ============ -->
+  <section class="screen" id="screen-pet">
+    <div class="screen-head">
+      <h1>Питомец</h1>
+      <span class="hint">день 12</span>
+    </div>
+
+    <div class="card" style="margin-bottom:14px">
+      <div class="pet-hero">
+        <div class="pet-portrait">
+          <svg width="132" height="132" viewBox="0 0 200 200" role="img" aria-label="Питомец">
+            <defs>
+              <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="#A6DCBB"/><stop offset="1" stop-color="#5DA57C"/>
+              </linearGradient>
+            </defs>
+            <ellipse cx="100" cy="184" rx="54" ry="7" fill="#000" opacity=".07"/>
+            <path d="M100 26c34 0 58 27 58 60 0 38-26 66-58 66s-58-28-58-66c0-33 24-60 58-60z" fill="url(#body)"/>
+            <ellipse cx="100" cy="140" rx="34" ry="24" fill="#DFF3E6" opacity=".55"/>
+            <ellipse cx="78" cy="92" rx="10" ry="12" fill="#20302A"/>
+            <ellipse cx="122" cy="92" rx="10" ry="12" fill="#20302A"/>
+            <circle cx="81" cy="88" r="3.4" fill="#fff"/><circle cx="125" cy="88" r="3.4" fill="#fff"/>
+            <path d="M92 114q8 8 16 0" stroke="#20302A" stroke-width="3" fill="none" stroke-linecap="round"/>
+            <ellipse cx="66" cy="110" rx="8" ry="5" fill="#F2A5A5" opacity=".5"/>
+            <ellipse cx="134" cy="110" rx="8" ry="5" fill="#F2A5A5" opacity=".5"/>
+            <path d="M100 26c0-10 6-16 14-18-2 10-6 15-14 18z" fill="#4E9C6F"/>
+          </svg>
+        </div>
+        <div style="flex:1">
+          <h2 class="pet-name">Тим</h2>
+          <div class="pet-stage">Детёныш · стадия 1 из 3</div>
+          <div class="bar"><i style="width:30%"></i></div>
+          <div class="bar-label"><span>опыт 12 из 40</span><span>до Подростка — 28</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="block-title">Качество опыта</div>
+        <div class="quality">
+          <div class="quality-row"><span>Новизна</span><span class="bar"><i style="width:62%"></i></span></div>
+          <div class="quality-row"><span>Конкретность</span><span class="bar"><i style="width:44%"></i></span></div>
+          <div class="quality-row"><span>Проверяемость</span><span class="bar"><i style="width:71%"></i></span></div>
+          <div class="quality-row"><span>Применимость</span><span class="bar"><i style="width:35%"></i></span></div>
+        </div>
+        <p class="hint" style="margin:12px 0 0">Питомец растёт от качества, а не от числа сообщений.</p>
+      </div>
+
+      <div class="card">
+        <div class="block-title">Как он вырос</div>
+        <div class="record" style="margin:0">
+          <div class="record-top"><span class="record-title">Стал Детёнышем</span><span class="tag">эволюция</span></div>
+          <div class="record-body">10 ноября · после 6 записей о работе</div>
+        </div>
+        <div class="record" style="margin:8px 0 0">
+          <div class="record-top"><span class="record-title">Появилась привычка задавать уточняющие вопросы</span><span class="tag">навык</span></div>
+          <div class="record-body">12 ноября · после разбора ошибки со сроками</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ РАЗГОВОР ============ -->
+  <section class="screen active" id="screen-chat">
+    <div class="screen-head">
+      <h1>Разговор</h1>
+      <span class="hint">Тим спрашивает</span>
+    </div>
+
+    <div class="card chat">
+      <div class="chat-scroll">
+        <div class="msg msg-pet">Вы говорили, что отчёт по кварталу сдали на день раньше. Что помогло успеть?<span class="msg-time">14:02</span></div>
+        <div class="msg msg-user">Заранее собрал данные, а не в последний день. И вынес проверку цифр отдельным шагом, чтобы не смешивать с текстом.<span class="msg-time">14:04</span></div>
+        <div class="msg msg-pet">Записал: «проверка цифр — отдельный шаг, не вместе с текстом». Это правило или разовая находка?<span class="msg-time">14:04</span></div>
+        <div class="msg msg-pet">И ещё: вы дважды упоминали сроки. Это привычка проверять или тревога?<span class="msg-time">14:05</span></div>
+        <div class="typing">Тим печатает…</div>
+      </div>
+
+      <div class="composer">
+        <div class="chips">
+          <span class="chip">Рассказать про работу</span>
+          <span class="chip">Показать ошибку</span>
+          <span class="chip">Что ты обо мне знаешь?</span>
+        </div>
+        <div class="input-row">
+          <textarea placeholder="Напишите ответ…"></textarea>
+          <button class="btn btn-primary">Отправить</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ ЗНАНИЯ ============ -->
+  <section class="screen" id="screen-knowledge">
+    <div class="screen-head">
+      <h1>Знания</h1>
+      <span class="hint">24 записи · 9 доступны для капсулы</span>
+    </div>
+
+    <div class="card">
+      <input class="search" placeholder="Поиск по записям…">
+      <div class="filters">
+        <span class="filter active">Все</span>
+        <span class="filter">Память</span>
+        <span class="filter">Знания</span>
+        <span class="filter">Опыт</span>
+        <span class="filter">Навыки</span>
+        <span class="filter">Ошибки</span>
+      </div>
+
+      <div class="record">
+        <div class="record-top"><span class="record-title">Проверка цифр отдельным шагом</span><span class="tag">Навык</span></div>
+        <div class="record-body">Сначала собрать данные, потом отдельно сверить цифры — не смешивать с написанием текста.</div>
+        <div class="record-foot"><span>14 ноя · из разговора</span><label class="share"><input type="checkbox" checked> делиться</label></div>
+      </div>
+      <div class="record">
+        <div class="record-top"><span class="record-title">Срок уточняется до старта</span><span class="tag">Знание</span></div>
+        <div class="record-body">Беру задачу только после того, как понятен дедлайн и кто принимает результат.</div>
+        <div class="record-foot"><span>12 ноя · из разговора</span><label class="share"><input type="checkbox" checked> делиться</label></div>
+      </div>
+      <div class="record">
+        <div class="record-top"><span class="record-title">Отчёт за квартал сдан на день раньше</span><span class="tag">Опыт</span></div>
+        <div class="record-body">Данные собраны заранее, проверка вынесена отдельным этапом. Итог: без правок от руководителя.</div>
+        <div class="record-foot"><span>10 ноя · из разговора</span><label class="share"><input type="checkbox"> делиться</label></div>
+      </div>
+      <div class="record">
+        <div class="record-top"><span class="record-title">Плохие новости — сразу</span><span class="tag tag-amber">Ошибка</span></div>
+        <div class="record-body">Задержал сообщение о срыве сроков на два дня. Вывод: сообщать сразу, с планом исправления.</div>
+        <div class="record-foot"><span>8 ноя · из разговора</span><label class="share"><input type="checkbox"> делиться</label></div>
+      </div>
+      <div class="record" style="margin-bottom:0">
+        <div class="record-top"><span class="record-title">Понедельник — день планирования</span><span class="tag">Память</span></div>
+        <div class="record-body">По понедельникам не назначаю встречи до 12:00: разбираю задачи на неделю.</div>
+        <div class="record-foot"><span>4 ноя · из разговора</span><label class="share"><input type="checkbox"> делиться</label></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ КАПСУЛА ============ -->
+  <section class="screen" id="screen-capsule">
+    <div class="screen-head">
+      <h1>Капсула опыта</h1>
+      <span class="hint">экспорт для других ИИ</span>
+    </div>
+
+    <div class="card">
+      <div class="block-title">Что войдёт в файл</div>
+
+      <div class="cap-row">
+        <span class="cap-name">Память<span class="cap-count">8 записей</span></span>
+        <label class="switch"><input type="checkbox" checked><span></span></label>
+      </div>
+      <div class="cap-row">
+        <span class="cap-name">Знания<span class="cap-count">6 записей</span></span>
+        <label class="switch"><input type="checkbox" checked><span></span></label>
+      </div>
+      <div class="cap-row">
+        <span class="cap-name">Опыт<span class="cap-count">4 записи</span></span>
+        <label class="switch"><input type="checkbox" checked><span></span></label>
+      </div>
+      <div class="cap-row">
+        <span class="cap-name">Навыки<span class="cap-count">3 записи</span></span>
+        <label class="switch"><input type="checkbox" checked><span></span></label>
+      </div>
+      <div class="cap-row">
+        <span class="cap-name">Ошибки<span class="cap-count">2 записи</span></span>
+        <label class="switch"><input type="checkbox"><span></span></label>
+      </div>
+      <div class="cap-row">
+        <span class="cap-name">Документы и фото<span class="cap-count">0 файлов</span></span>
+        <label class="switch"><input type="checkbox"><span></span></label>
+      </div>
+
+      <div class="export-box">
+        <span>В капсулу войдёт <b>21 запись</b> из 24. Выжимка <b>digest.md</b> собирается всегда.</span>
+        <button class="btn btn-primary">Скачать капсулу</button>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:14px">
+      <div class="block-title">Что внутри файла</div>
+      <p class="hint" style="margin:0">
+        manifest.json — паспорт: версия, владелец, права · разделы в jsonl · digest.md — выжимка
+        обычным текстом, её можно вставить в любой чат.
+      </p>
+    </div>
+  </section>
+
+  <!-- ============ НАСТРОЙКИ ============ -->
+  <section class="screen" id="screen-settings">
+    <div class="screen-head">
+      <h1>Настройки</h1>
+    </div>
+
+    <div class="card">
+      <div class="cap-row">
+        <span class="cap-name">Разрешить экспорт капсулы</span>
+        <label class="switch"><input type="checkbox" checked><span></span></label>
+      </div>
+      <div class="cap-row">
+        <span class="cap-name">Хранить историю разговоров</span>
+        <label class="switch"><input type="checkbox" checked><span></span></label>
+      </div>
+      <div class="cap-row">
+        <span class="cap-name">Питомец ходит по рабочему столу</span>
+        <label class="switch"><input type="checkbox" checked><span></span></label>
+      </div>
+      <div class="cap-row">
+        <span class="cap-name">Показывать уведомления-вопросы</span>
+        <label class="switch"><input type="checkbox" checked><span></span></label>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:14px">
+      <div class="block-title">Опасная зона</div>
+      <div class="cap-row" style="border:0">
+        <span class="cap-name">Удалить все данные и питомца</span>
+        <button class="btn" style="color:#A63B2E;border-color:#E7CFC9">Удалить</button>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<script>
+  var buttons = document.querySelectorAll('.nav-item');
+  for (var i = 0; i < buttons.length; i++) {
+    buttons[i].onclick = function () {
+      var screen = this.getAttribute('data-screen');
+      for (var j = 0; j < buttons.length; j++) buttons[j].classList.remove('active');
+      this.classList.add('active');
+      var screens = document.querySelectorAll('.screen');
+      for (var k = 0; k < screens.length; k++) screens[k].classList.remove('active');
+      document.getElementById('screen-' + screen).classList.add('active');
+    };
+  }
+</script>
+
+</body>
+</html>
