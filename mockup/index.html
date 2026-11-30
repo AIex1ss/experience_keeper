@@ -1,0 +1,361 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1280">
+<title>Хранитель опыта — макет</title>
+<style>
+  :root{
+    --paper:#F4F1EA;
+    --card:#FFFFFF;
+    --ink:#1E241F;
+    --muted:#6B7469;
+    --line:#E3DED3;
+    --green:#2E6B4E;
+    --green-soft:#E4EFE8;
+    --amber:#B8792A;
+    --amber-soft:#F8EEDC;
+    --radius:14px;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0;
+    background:var(--paper);
+    color:var(--ink);
+    font:15px/1.45 "Segoe UI",system-ui,-apple-system,sans-serif;
+    display:flex;flex-direction:column;
+  }
+
+  /* ---------- шапка ---------- */
+  .topbar{
+    height:64px;flex:0 0 64px;
+    display:flex;align-items:center;justify-content:space-between;
+    padding:0 20px;
+    background:var(--card);
+    border-bottom:1px solid var(--line);
+  }
+  .brand{display:flex;align-items:center;gap:12px}
+  .brand-mark{
+    width:36px;height:36px;border-radius:10px;
+    background:var(--green);color:#fff;
+    display:grid;place-items:center;font-size:18px;
+  }
+  .brand-title{font-weight:600;font-size:15px;letter-spacing:.2px}
+  .brand-sub{display:block;color:var(--muted);font-size:12px}
+  .topbar-actions{display:flex;gap:8px}
+  .btn{
+    font:inherit;border:1px solid var(--line);background:var(--card);
+    color:var(--ink);padding:8px 14px;border-radius:10px;cursor:pointer;
+  }
+  .btn:hover{background:#FAF8F3}
+  .btn-primary{background:var(--green);border-color:var(--green);color:#fff}
+  .btn-primary:hover{background:#27593F}
+
+  /* ---------- раскладка ---------- */
+  .layout{
+    flex:1;min-height:0;
+    display:grid;
+    grid-template-columns:minmax(240px,300px) minmax(0,1fr) minmax(280px,340px);
+    gap:16px;padding:16px;
+  }
+  .panel{
+    background:var(--card);
+    border:1px solid var(--line);
+    border-radius:var(--radius);
+    display:flex;flex-direction:column;min-height:0;min-width:0;
+  }
+  @media (max-width:1180px){
+    html{zoom:.72}
+  }
+  @media (max-width:880px){
+    body{height:auto}
+    .layout{grid-template-columns:1fr;flex:none}
+    .panel{min-height:440px}
+  }
+  .panel-head{
+    padding:14px 16px;border-bottom:1px solid var(--line);
+    display:flex;align-items:center;justify-content:space-between;
+  }
+  .panel-title{font-weight:600;font-size:14px}
+  .panel-note{color:var(--muted);font-size:12px}
+  .scroll{overflow:auto;padding:16px;min-height:0}
+
+  /* ---------- питомец ---------- */
+  .pet-card{text-align:center}
+  .pet-portrait{
+    width:170px;height:170px;margin:0 auto 10px;
+    border-radius:50%;
+    background:radial-gradient(circle at 50% 40%,#EFF7F1,#DCEBE0);
+    display:grid;place-items:center;
+  }
+  .pet-name{font-size:19px;font-weight:600}
+  .pet-stage{
+    display:inline-block;margin-top:6px;padding:3px 10px;border-radius:999px;
+    background:var(--green-soft);color:var(--green);font-size:12px;font-weight:600;
+  }
+  .bar{
+    height:8px;border-radius:99px;background:#EDEAE2;overflow:hidden;margin-top:10px;
+  }
+  .bar > i{display:block;height:100%;background:var(--green);border-radius:99px}
+  .bar-label{display:flex;justify-content:space-between;color:var(--muted);font-size:12px;margin-top:6px}
+
+  .block-title{
+    font-size:12px;text-transform:uppercase;letter-spacing:.6px;
+    color:var(--muted);margin:22px 0 10px;font-weight:600;
+  }
+  .quality{display:grid;gap:8px}
+  .quality-row{display:grid;grid-template-columns:1fr 92px;align-items:center;gap:10px;font-size:13px}
+  .quality-row .bar{margin:0;height:6px}
+
+  .recent{display:grid;gap:8px}
+  .recent-item{
+    border:1px solid var(--line);border-radius:10px;padding:9px 11px;font-size:13px;
+  }
+  .recent-item span{display:block;color:var(--muted);font-size:11px;margin-top:3px}
+
+  /* ---------- чат ---------- */
+  .chat-scroll{overflow:auto;padding:18px;display:flex;flex-direction:column;gap:12px}
+  .msg{max-width:78%;padding:10px 14px;border-radius:14px;font-size:14px}
+  .msg-pet{align-self:flex-start;background:#F1F5F2;border-bottom-left-radius:4px}
+  .msg-user{align-self:flex-end;background:var(--green);color:#fff;border-bottom-right-radius:4px}
+  .msg-time{display:block;font-size:11px;opacity:.6;margin-top:5px}
+  .typing{color:var(--muted);font-size:13px;font-style:italic}
+
+  .composer{border-top:1px solid var(--line);padding:12px 14px;display:grid;gap:10px}
+  .chips{display:flex;gap:8px;flex-wrap:wrap}
+  .chip{
+    font-size:12px;padding:5px 10px;border-radius:99px;
+    border:1px solid var(--line);color:var(--muted);background:#FBF9F4;cursor:pointer;
+  }
+  .chip:hover{border-color:#CFC9BB;color:var(--ink)}
+  .input-row{display:flex;gap:10px}
+  .input-row textarea{
+    flex:1;resize:none;height:44px;padding:11px 12px;font:inherit;
+    border:1px solid var(--line);border-radius:10px;background:#FDFCF9;
+  }
+  .input-row textarea:focus{outline:2px solid var(--green-soft);border-color:var(--green)}
+
+  /* ---------- знания ---------- */
+  .search{
+    width:100%;padding:9px 12px;border:1px solid var(--line);border-radius:10px;
+    font:inherit;background:#FDFCF9;margin-bottom:10px;
+  }
+  .filters{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+  .filter{
+    font-size:12px;padding:5px 10px;border-radius:99px;border:1px solid var(--line);
+    background:#FBF9F4;color:var(--muted);cursor:pointer;
+  }
+  .filter.active{background:var(--green-soft);border-color:#BFDCCB;color:var(--green);font-weight:600}
+
+  .record{
+    border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:10px;
+    display:grid;gap:6px;
+  }
+  .record-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .record-title{font-size:13.5px;font-weight:600}
+  .tag{font-size:11px;padding:2px 8px;border-radius:99px;background:var(--green-soft);color:var(--green);white-space:nowrap}
+  .tag-amber{background:var(--amber-soft);color:var(--amber)}
+  .record-body{font-size:12.5px;color:var(--muted)}
+  .record-foot{display:flex;align-items:center;justify-content:space-between;font-size:11.5px;color:var(--muted)}
+  .share{display:flex;align-items:center;gap:6px;cursor:pointer}
+  .share input{accent-color:var(--green)}
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-mark">◈</div>
+    <div>
+      <div class="brand-title">Хранитель опыта</div>
+      <span class="brand-sub">питомец, который учится у вас</span>
+    </div>
+  </div>
+  <div class="topbar-actions">
+    <button class="btn">Капсула</button>
+    <button class="btn">Настройки</button>
+  </div>
+</header>
+
+<main class="layout">
+
+  <!-- ================= питомец ================= -->
+  <aside class="panel">
+    <div class="panel-head">
+      <span class="panel-title">Питомец</span>
+      <span class="panel-note">день 12</span>
+    </div>
+    <div class="scroll">
+
+      <div class="pet-card">
+        <div class="pet-portrait">
+          <svg width="150" height="150" viewBox="0 0 200 200" role="img" aria-label="Питомец">
+            <defs>
+              <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="#A6DCBB"/>
+                <stop offset="1" stop-color="#5DA57C"/>
+              </linearGradient>
+            </defs>
+            <ellipse cx="100" cy="184" rx="54" ry="7" fill="#000" opacity=".07"/>
+            <path d="M100 26c34 0 58 27 58 60 0 38-26 66-58 66s-58-28-58-66c0-33 24-60 58-60z" fill="url(#body)"/>
+            <ellipse cx="100" cy="140" rx="34" ry="24" fill="#DFF3E6" opacity=".55"/>
+            <ellipse cx="78" cy="92" rx="10" ry="12" fill="#20302A"/>
+            <ellipse cx="122" cy="92" rx="10" ry="12" fill="#20302A"/>
+            <circle cx="81" cy="88" r="3.4" fill="#fff"/>
+            <circle cx="125" cy="88" r="3.4" fill="#fff"/>
+            <path d="M92 114q8 8 16 0" stroke="#20302A" stroke-width="3" fill="none" stroke-linecap="round"/>
+            <ellipse cx="66" cy="110" rx="8" ry="5" fill="#F2A5A5" opacity=".5"/>
+            <ellipse cx="134" cy="110" rx="8" ry="5" fill="#F2A5A5" opacity=".5"/>
+            <path d="M100 26c0-10 6-16 14-18-2 10-6 15-14 18z" fill="#4E9C6F"/>
+          </svg>
+        </div>
+        <div class="pet-name">Тим</div>
+        <div class="pet-stage">Детёныш · стадия 1 из 3</div>
+
+        <div class="bar" style="margin-top:18px"><i style="width:30%"></i></div>
+        <div class="bar-label"><span>опыт 12 из 40</span><span>до Подростка</span></div>
+      </div>
+
+      <div class="block-title">Качество опыта</div>
+      <div class="quality">
+        <div class="quality-row"><span>Новизна</span><span class="bar"><i style="width:62%;background:#4E9C6F"></i></span></div>
+        <div class="quality-row"><span>Конкретность</span><span class="bar"><i style="width:44%;background:#4E9C6F"></i></span></div>
+        <div class="quality-row"><span>Проверяемость</span><span class="bar"><i style="width:71%;background:#4E9C6F"></i></span></div>
+        <div class="quality-row"><span>Применимость</span><span class="bar"><i style="width:35%;background:#4E9C6F"></i></span></div>
+      </div>
+
+      <div class="block-title">Последнее, что узнал</div>
+      <div class="recent">
+        <div class="recent-item">Вы проверяете расчёты дважды, если цифра идёт в отчёт<span>опыт · вчера</span></div>
+        <div class="recent-item">Сначала уточняете срок, потом берёте задачу<span>знание · 2 дня назад</span></div>
+        <div class="recent-item">Плохие новости сообщаете сразу, без «подготовки»<span>навык · 3 дня назад</span></div>
+      </div>
+
+    </div>
+  </aside>
+
+  <!-- ================= чат ================= -->
+  <section class="panel">
+    <div class="panel-head">
+      <span class="panel-title">Разговор</span>
+      <span class="panel-note">Тим спрашивает</span>
+    </div>
+
+    <div class="chat-scroll">
+      <div class="msg msg-pet">
+        Вы говорили, что отчёт по кварталу сдали на день раньше. Что помогло успеть?
+        <span class="msg-time">14:02</span>
+      </div>
+      <div class="msg msg-user">
+        Заранее собрал данные, а не в последний день. И вынес проверку цифр отдельным шагом, чтобы не смешивать с текстом.
+        <span class="msg-time">14:04</span>
+      </div>
+      <div class="msg msg-pet">
+        Записал: «проверка цифр — отдельный шаг, не вместе с текстом». Это правило или разовая находка?
+        <span class="msg-time">14:04</span>
+      </div>
+      <div class="msg msg-pet">
+        И ещё: вы дважды упоминали сроки. Это привычка проверять или тревога?
+        <span class="msg-time">14:05</span>
+      </div>
+      <div class="typing">Тим печатает…</div>
+    </div>
+
+    <div class="composer">
+      <div class="chips">
+        <span class="chip">Рассказать про работу</span>
+        <span class="chip">Показать ошибку</span>
+        <span class="chip">Что ты обо мне знаешь?</span>
+      </div>
+      <div class="input-row">
+        <textarea placeholder="Напишите ответ…"></textarea>
+        <button class="btn btn-primary">Отправить</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= знания ================= -->
+  <aside class="panel">
+    <div class="panel-head">
+      <span class="panel-title">Знания</span>
+      <span class="panel-note">24 записи</span>
+    </div>
+    <div class="scroll">
+      <input class="search" placeholder="Поиск по записям…">
+      <div class="filters">
+        <span class="filter active">Все</span>
+        <span class="filter">Память</span>
+        <span class="filter">Знания</span>
+        <span class="filter">Опыт</span>
+        <span class="filter">Навыки</span>
+        <span class="filter">Ошибки</span>
+      </div>
+
+      <div class="record">
+        <div class="record-top">
+          <span class="record-title">Проверка цифр отдельным шагом</span>
+          <span class="tag">Навык</span>
+        </div>
+        <div class="record-body">Сначала собрать данные, потом отдельно сверить цифры — не смешивать с написанием текста.</div>
+        <div class="record-foot">
+          <span>14 ноя · из разговора</span>
+          <label class="share"><input type="checkbox" checked> делиться</label>
+        </div>
+      </div>
+
+      <div class="record">
+        <div class="record-top">
+          <span class="record-title">Срок уточняется до старта</span>
+          <span class="tag">Знание</span>
+        </div>
+        <div class="record-body">Беру задачу только после того, как понятен дедлайн и кто принимает результат.</div>
+        <div class="record-foot">
+          <span>12 ноя · из разговора</span>
+          <label class="share"><input type="checkbox" checked> делиться</label>
+        </div>
+      </div>
+
+      <div class="record">
+        <div class="record-top">
+          <span class="record-title">Отчёт за квартал сдан на день раньше</span>
+          <span class="tag">Опыт</span>
+        </div>
+        <div class="record-body">Данные собраны заранее, проверка вынесена отдельным этапом. Итог: без правок от руководителя.</div>
+        <div class="record-foot">
+          <span>10 ноя · из разговора</span>
+          <label class="share"><input type="checkbox"> делиться</label>
+        </div>
+      </div>
+
+      <div class="record">
+        <div class="record-top">
+          <span class="record-title">Плохие новости — сразу</span>
+          <span class="tag tag-amber">Ошибка</span>
+        </div>
+        <div class="record-body">Задержал сообщение о срыве сроков на два дня. Вывод: сообщать сразу, с планом исправления.</div>
+        <div class="record-foot">
+          <span>8 ноя · из разговора</span>
+          <label class="share"><input type="checkbox"> делиться</label>
+        </div>
+      </div>
+
+      <div class="record">
+        <div class="record-top">
+          <span class="record-title">Понедельник — день планирования</span>
+          <span class="tag">Память</span>
+        </div>
+        <div class="record-body">По понедельникам не назначаю встречи до 12:00: разбираю задачи на неделю.</div>
+        <div class="record-foot">
+          <span>4 ноя · из разговора</span>
+          <label class="share"><input type="checkbox"> делиться</label>
+        </div>
+      </div>
+
+    </div>
+  </aside>
+
+</main>
+
+</body>
+</html>
