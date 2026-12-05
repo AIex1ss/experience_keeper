@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Хранитель опыта</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<aside class="sidebar">
+  <div class="brand">
+    <div class="brand-mark">◈</div>
+    <div>
+      <div class="brand-title">Хранитель опыта</div>
+      <div class="brand-sub">питомец, который учится</div>
+    </div>
+  </div>
+
+  <nav>
+    <button class="nav-item active" data-screen="pet"><span class="nav-icon">◉</span>Питомец</button>
+    <button class="nav-item" data-screen="chat"><span class="nav-icon">✎</span>Разговор</button>
+    <button class="nav-item" data-screen="knowledge"><span class="nav-icon">▤</span>Знания</button>
+    <button class="nav-item" data-screen="capsule"><span class="nav-icon">⬒</span>Капсула</button>
+    <button class="nav-item" data-screen="settings"><span class="nav-icon">⚙</span>Настройки</button>
+  </nav>
+
+  <div class="sidebar-foot">
+    <b>Тим</b>
+    каркас · этап 0
+  </div>
+</aside>
+
+<main class="content">
+
+  <section class="screen active" id="screen-pet">
+    <div class="screen-head"><h1>Питомец</h1><span class="hint">здесь будет портрет и шкалы</span></div>
+    <div class="card placeholder">
+      <p>Карточка питомца, шкала опыта и история роста появятся на этапе 1.</p>
+    </div>
+  </section>
+
+  <section class="screen" id="screen-chat">
+    <div class="screen-head"><h1>Разговор</h1><span class="hint">здесь будет чат</span></div>
+    <div class="card placeholder">
+      <p>Окно разговора появится на этапе 1. Отвечать пока будет заглушка — модель подключим на этапе 9.</p>
+    </div>
+  </section>
+
+  <section class="screen" id="screen-knowledge">
+    <div class="screen-head"><h1>Знания</h1><span class="hint">здесь будет список записей</span></div>
+    <div class="card placeholder">
+      <p>Список накопленного опыта, правка и удаление — этапы 2 и 5.</p>
+    </div>
+  </section>
+
+  <section class="screen" id="screen-capsule">
+    <div class="screen-head"><h1>Капсула опыта</h1><span class="hint">здесь будет экспорт</span></div>
+    <div class="card placeholder">
+      <p>Выбор разделов и сборка архива — этап 6.</p>
+    </div>
+  </section>
+
+  <section class="screen" id="screen-settings">
+    <div class="screen-head"><h1>Настройки</h1><span class="hint">здесь будут согласия</span></div>
+    <div class="card placeholder">
+      <p>Согласия на хранение и экспорт, удаление данных — этап 5.</p>
+    </div>
+  </section>
+
+</main>
+
+<script src="app.js"></script>
+</body>
+</html>

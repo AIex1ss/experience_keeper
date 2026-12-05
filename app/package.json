@@ -1,0 +1,13 @@
+{
+  "name": "experience-keeper",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Хранитель опыта — ИИ-питомец на рабочем столе",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "^45.6.1"
+  }
+}

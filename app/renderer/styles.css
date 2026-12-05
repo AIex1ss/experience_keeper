@@ -1,0 +1,70 @@
+:root{
+  --paper:#F4F1EA;
+  --card:#FFFFFF;
+  --ink:#1E241F;
+  --muted:#6B7469;
+  --line:#E3DED3;
+  --green:#2E6B4E;
+  --green-soft:#E4EFE8;
+  --radius:14px;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{
+  margin:0;background:var(--paper);color:var(--ink);
+  font:16px/1.5 "Segoe UI",system-ui,-apple-system,sans-serif;
+  display:flex;overflow:hidden;
+}
+
+/* ---------- боковое меню ---------- */
+.sidebar{
+  width:264px;flex:0 0 264px;height:100%;
+  background:var(--card);border-right:1px solid var(--line);
+  display:flex;flex-direction:column;
+}
+.brand{display:flex;align-items:center;gap:11px;padding:20px 20px 18px}
+.brand-mark{
+  width:38px;height:38px;border-radius:10px;background:var(--green);
+  color:#fff;display:grid;place-items:center;font-size:17px;
+}
+.brand-title{font-weight:600;font-size:16px;line-height:1.2}
+.brand-sub{color:var(--muted);font-size:12.5px}
+
+nav{padding:6px 12px;display:grid;gap:3px}
+.nav-item{
+  display:flex;align-items:center;gap:11px;width:100%;
+  text-align:left;font:inherit;font-size:15.5px;
+  padding:11px 12px;border:0;border-radius:10px;background:none;
+  color:var(--muted);cursor:pointer;
+}
+.nav-item:hover{background:#F7F5EF;color:var(--ink)}
+.nav-item.active{background:var(--green-soft);color:var(--green);font-weight:600}
+.nav-icon{width:20px;text-align:center;opacity:.9;font-size:15px}
+
+.sidebar-foot{
+  margin-top:auto;padding:16px 20px;border-top:1px solid var(--line);
+  font-size:13px;color:var(--muted);
+}
+.sidebar-foot b{display:block;color:var(--ink);font-size:14.5px;margin-bottom:2px}
+
+/* ---------- контент ---------- */
+.content{
+  flex:1;min-width:0;height:100%;overflow:auto;padding:26px 32px;
+  display:flex;flex-direction:column;
+}
+.screen{display:none;flex:1;min-height:0}
+.screen.active{display:flex;flex-direction:column;gap:16px}
+.screen-head{display:flex;align-items:baseline;justify-content:space-between;flex:0 0 auto}
+h1{font-size:23px;margin:0;font-weight:600}
+.hint{color:var(--muted);font-size:13.5px}
+
+.card{
+  background:var(--card);border:1px solid var(--line);border-radius:var(--radius);
+  padding:20px;
+}
+.placeholder{
+  flex:1;display:grid;place-items:center;text-align:center;
+  color:var(--muted);font-size:15px;
+  border-style:dashed;
+}
+.placeholder p{max-width:520px;margin:0}

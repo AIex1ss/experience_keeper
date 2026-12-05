@@ -1,0 +1,54 @@
+html, body {
+  margin: 0;
+  height: 100%;
+  background: transparent;
+  overflow: hidden;
+  /* Слой прозрачный: видно только питомца, остальное — рабочий стол */
+  user-select: none;
+}
+
+.pet {
+  position: absolute;
+  right: 24px;
+  bottom: 12px;
+  width: 150px;
+  height: 150px;
+  animation: breathe 3.2s ease-in-out infinite;
+  transform-origin: 50% 100%;
+}
+
+.pet svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  filter: drop-shadow(0 8px 14px rgba(30, 40, 35, .18));
+}
+
+.shadow {
+  position: absolute;
+  left: 50%;
+  bottom: -4px;
+  transform: translateX(-50%);
+  width: 96px;
+  height: 12px;
+  border-radius: 50%;
+  background: rgba(30, 40, 35, .18);
+  filter: blur(4px);
+}
+
+/* Дыхание: чуть приподнимается и опускается */
+@keyframes breathe {
+  0%, 100% { transform: translateY(0) scaleY(1); }
+  50%      { transform: translateY(-3px) scaleY(.985); }
+}
+
+/* Моргание: глаза закрываются на мгновение раз в несколько секунд */
+.eye {
+  animation: blink 5.5s infinite;
+  transform-origin: center;
+}
+
+@keyframes blink {
+  0%, 92%, 100% { transform: scaleY(1); }
+  95%           { transform: scaleY(.1); }
+}
