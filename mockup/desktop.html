@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1280">
+<title>Хранитель опыта — питомец на рабочем столе</title>
+<style>
+  :root{
+    --ink:#1E241F;--muted:#6B7469;--line:#E3DED3;
+    --green:#2E6B4E;--green-soft:#E4EFE8;--card:#fff;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0}
+  body{
+    font:16px/1.5 "Segoe UI",system-ui,-apple-system,sans-serif;
+    color:var(--ink);overflow:hidden;
+    background:
+      radial-gradient(1200px 700px at 15% 10%, #C9DCE8 0%, rgba(201,220,232,0) 60%),
+      radial-gradient(900px 600px at 85% 85%, #B9D3C4 0%, rgba(185,211,196,0) 60%),
+      linear-gradient(160deg,#DDE7EE 0%, #E9EFE9 55%, #DCE5DC 100%);
+  }
+
+  /* фоновые окна — чтобы видеть, что питомец поверх всех */
+  .fake-window{
+    position:absolute;background:#fff;border-radius:12px;
+    box-shadow:0 18px 50px rgba(30,40,35,.16);overflow:hidden;
+  }
+  .fake-titlebar{
+    height:38px;background:#F3F1EC;border-bottom:1px solid #E3DED3;
+    display:flex;align-items:center;gap:8px;padding:0 14px;font-size:13px;color:#5C6459;
+  }
+  .dot{width:10px;height:10px;border-radius:50%;background:#D5CFC2}
+  .win-main{left:5%;top:7%;width:60%;height:62%}
+  .win-main .body{padding:26px 30px;color:#8A9287;font-size:14px;display:grid;gap:10px}
+  .bar-placeholder{height:12px;border-radius:6px;background:#EFEDE7}
+  .win-side{left:70%;top:13%;width:26%;height:44%}
+
+  /* панель задач */
+  .taskbar{
+    position:absolute;left:0;right:0;bottom:0;height:52px;
+    background:rgba(255,255,255,.72);backdrop-filter:blur(14px);
+    border-top:1px solid rgba(0,0,0,.06);
+    display:flex;align-items:center;padding:0 18px;gap:12px;
+  }
+  .tb-icon{width:34px;height:34px;border-radius:9px;background:rgba(46,107,78,.14)}
+  .tb-time{margin-left:auto;font-size:13px;color:#5C6459}
+
+  /* питомец */
+  .pet{
+    position:absolute;right:5%;bottom:74px;
+    display:flex;align-items:flex-end;gap:14px;
+  }
+  .pet-body{position:relative;width:132px;height:132px;cursor:pointer}
+  .pet-body svg{width:100%;height:100%;display:block}
+  .pet-shadow{
+    position:absolute;left:50%;bottom:-2px;transform:translateX(-50%);
+    width:70px;height:10px;border-radius:50%;
+    background:rgba(30,40,35,.16);filter:blur(3px);
+  }
+  .pet-caption{
+    position:absolute;right:0;bottom:-70px;width:260px;text-align:right;
+    font-size:12.5px;color:#5C6459;line-height:1.4;
+  }
+
+  /* всплывающий чат */
+  .bubble{
+    position:relative;width:330px;background:#fff;border-radius:16px;
+    box-shadow:0 20px 46px rgba(30,40,35,.22);
+    padding:14px;display:grid;gap:10px;
+  }
+  .bubble:after{
+    content:"";position:absolute;right:-9px;bottom:26px;
+    border:9px solid transparent;border-left-color:#fff;border-right:0;
+  }
+  .bubble-head{display:flex;align-items:center;justify-content:space-between}
+  .bubble-title{font-weight:600;font-size:14px}
+  .bubble-sub{font-size:11.5px;color:var(--muted)}
+  .bubble-msg{background:#F1F5F2;border-radius:12px;padding:10px 12px;font-size:14px;line-height:1.4}
+  .bubble-row{display:flex;gap:8px}
+  .bubble input{
+    flex:1;border:1px solid var(--line);border-radius:10px;padding:9px 11px;
+    font:inherit;font-size:14px;background:#FDFCF9;
+  }
+  .bubble .go{
+    border:0;border-radius:10px;background:var(--green);color:#fff;
+    font:inherit;font-size:14px;padding:9px 14px;cursor:pointer;
+  }
+  .bubble .open{
+    border:1px solid var(--line);background:#fff;border-radius:10px;
+    font:inherit;font-size:13px;padding:8px 12px;cursor:pointer;color:var(--muted);
+  }
+
+  .note{
+    position:absolute;left:5%;top:72%;max-width:360px;
+    font-size:13px;color:#5C6459;line-height:1.5;
+  }
+  .note b{color:#2E6B4E}
+</style>
+</head>
+<body>
+
+  <div class="fake-window win-main">
+    <div class="fake-titlebar"><span class="dot"></span><span class="dot"></span><span class="dot"></span> &nbsp;Отчёт за квартал.docx</div>
+    <div class="body">
+      <div class="bar-placeholder" style="width:70%"></div>
+      <div class="bar-placeholder" style="width:92%"></div>
+      <div class="bar-placeholder" style="width:86%"></div>
+      <div class="bar-placeholder" style="width:64%"></div>
+      <div class="bar-placeholder" style="width:78%"></div>
+      <div class="bar-placeholder" style="width:40%"></div>
+    </div>
+  </div>
+
+  <div class="fake-window win-side">
+    <div class="fake-titlebar"><span class="dot"></span><span class="dot"></span><span class="dot"></span> &nbsp;Проводник</div>
+    <div class="body">
+      <div class="bar-placeholder" style="width:56%"></div>
+      <div class="bar-placeholder" style="width:74%"></div>
+      <div class="bar-placeholder" style="width:48%"></div>
+    </div>
+  </div>
+
+  <div class="taskbar">
+    <div class="tb-icon"></div>
+    <div class="tb-icon"></div>
+    <div class="tb-icon"></div>
+    <div class="tb-time">14:05</div>
+  </div>
+
+  <!-- ================= питомец + чат ================= -->
+  <div class="pet">
+    <div class="bubble">
+      <div class="bubble-head">
+        <span class="bubble-title">Тим</span>
+        <span class="bubble-sub">спрашивает</span>
+      </div>
+      <div class="bubble-msg">Вы снова правите отчёт. В прошлый раз помогла отдельная проверка цифр — сделать так же?</div>
+      <div class="bubble-row">
+        <input placeholder="Ответить…">
+        <button class="go">→</button>
+      </div>
+      <div style="text-align:right"><button class="open">Открыть полностью</button></div>
+    </div>
+
+    <div class="pet-body">
+      <div class="pet-shadow"></div>
+      <svg viewBox="0 0 200 200" role="img" aria-label="Питомец">
+        <defs>
+          <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#A6DCBB"/><stop offset="1" stop-color="#5DA57C"/>
+          </linearGradient>
+        </defs>
+        <path d="M100 26c34 0 58 27 58 60 0 38-26 66-58 66s-58-28-58-66c0-33 24-60 58-60z" fill="url(#body)"/>
+        <ellipse cx="100" cy="140" rx="34" ry="24" fill="#DFF3E6" opacity=".55"/>
+        <ellipse cx="78" cy="92" rx="10" ry="12" fill="#20302A"/>
+        <ellipse cx="122" cy="92" rx="10" ry="12" fill="#20302A"/>
+        <circle cx="81" cy="88" r="3.4" fill="#fff"/><circle cx="125" cy="88" r="3.4" fill="#fff"/>
+        <path d="M92 114q8 8 16 0" stroke="#20302A" stroke-width="3" fill="none" stroke-linecap="round"/>
+        <ellipse cx="66" cy="110" rx="8" ry="5" fill="#F2A5A5" opacity=".5"/>
+        <ellipse cx="134" cy="110" rx="8" ry="5" fill="#F2A5A5" opacity=".5"/>
+        <path d="M100 26c0-10 6-16 14-18-2 10-6 15-14 18z" fill="#4E9C6F"/>
+      </svg>
+    </div>
+  </div>
+
+  <div class="note">
+    <b>Питомец живёт поверх всех окон</b><br>
+    ходит по нижнему краю, клик — чат рядом
+  </div>
+
+</body>
+</html>
