@@ -84,16 +84,28 @@ function createPetWindow() {
 function runSelfTest() {
   const fs = require('fs');
   const os = require('os');
+  const screens = ['pet', 'chat', 'knowledge', 'capsule', 'settings'];
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
   setTimeout(async () => {
-    for (const [name, win] of [['main', mainWindow], ['pet', petWindow]]) {
-      if (!win) { console.log('SHOT: ' + name + ' net okna'); continue; }
-      const image = await win.webContents.capturePage();
-      const file = path.join(os.tmpdir(), 'keeper_' + name + '.png');
+    // Каждый экран по очереди: нажимаем пункт меню и снимаем окно.
+    for (let i = 0; i < screens.length; i++) {
+      await mainWindow.webContents.executeJavaScript(
+        'document.querySelectorAll(".nav-item")[' + i + '].click()');
+      await wait(250);
+      const image = await mainWindow.webContents.capturePage();
+      const file = path.join(os.tmpdir(), 'keeper_screen_' + screens[i] + '.png');
       fs.writeFileSync(file, image.toPNG());
-      console.log('SHOT: ' + file + ' bounds=' + JSON.stringify(win.getBounds()) +
-        ' visible=' + win.isVisible());
+      console.log('SHOT: ' + file);
     }
+
+    // Слой с питомцем: прозрачный, поэтому снимаем отдельно.
+    const petImage = await petWindow.webContents.capturePage();
+    const petFile = path.join(os.tmpdir(), 'keeper_pet.png');
+    fs.writeFileSync(petFile, petImage.toPNG());
+    console.log('SHOT: ' + petFile + ' bounds=' + JSON.stringify(petWindow.getBounds()) +
+      ' visible=' + petWindow.isVisible() + ' topmost=' + petWindow.isAlwaysOnTop());
+
     app.quit();
   }, 2500);
 }

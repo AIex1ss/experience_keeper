@@ -25,50 +25,149 @@
   </nav>
 
   <div class="sidebar-foot">
-    <b>Тим</b>
-    каркас · этап 0
+    <b id="side-name">—</b>
+    <span id="side-status">—</span>
   </div>
 </aside>
 
 <main class="content">
 
+  <!-- ============ ПИТОМЕЦ ============ -->
   <section class="screen active" id="screen-pet">
-    <div class="screen-head"><h1>Питомец</h1><span class="hint">здесь будет портрет и шкалы</span></div>
-    <div class="card placeholder">
-      <p>Карточка питомца, шкала опыта и история роста появятся на этапе 1.</p>
+    <div class="screen-head">
+      <h1>Питомец</h1>
+      <span class="hint" id="pet-day"></span>
+    </div>
+
+    <div class="card">
+      <div class="pet-hero">
+        <div class="pet-portrait">
+          <svg width="132" height="132" viewBox="0 0 200 200" role="img" aria-label="Питомец">
+            <defs>
+              <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="#A6DCBB"/><stop offset="1" stop-color="#5DA57C"/>
+              </linearGradient>
+            </defs>
+            <ellipse cx="100" cy="184" rx="54" ry="7" fill="#000" opacity=".07"/>
+            <path d="M100 26c34 0 58 27 58 60 0 38-26 66-58 66s-58-28-58-66c0-33 24-60 58-60z" fill="url(#body)"/>
+            <ellipse cx="100" cy="140" rx="34" ry="24" fill="#DFF3E6" opacity=".55"/>
+            <ellipse cx="78" cy="92" rx="10" ry="12" fill="#20302A"/>
+            <ellipse cx="122" cy="92" rx="10" ry="12" fill="#20302A"/>
+            <circle cx="81" cy="88" r="3.4" fill="#fff"/><circle cx="125" cy="88" r="3.4" fill="#fff"/>
+            <path d="M92 114q8 8 16 0" stroke="#20302A" stroke-width="3" fill="none" stroke-linecap="round"/>
+            <ellipse cx="66" cy="110" rx="8" ry="5" fill="#F2A5A5" opacity=".5"/>
+            <ellipse cx="134" cy="110" rx="8" ry="5" fill="#F2A5A5" opacity=".5"/>
+            <path d="M100 26c0-10 6-16 14-18-2 10-6 15-14 18z" fill="#4E9C6F"/>
+          </svg>
+        </div>
+        <div class="pet-info">
+          <h2 class="pet-name" id="pet-name"></h2>
+          <div class="pet-stage" id="pet-stage"></div>
+          <div class="bar"><i id="pet-bar"></i></div>
+          <div class="bar-label">
+            <span id="pet-xp"></span>
+            <span id="pet-left"></span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="block-title">Качество опыта</div>
+        <div class="quality" id="quality"></div>
+        <p class="hint note-line">Питомец растёт от качества, а не от числа сообщений.</p>
+      </div>
+
+      <div class="card">
+        <div class="block-title">Как он вырос</div>
+        <div id="growth" class="stack"></div>
+      </div>
     </div>
   </section>
 
+  <!-- ============ РАЗГОВОР ============ -->
   <section class="screen" id="screen-chat">
-    <div class="screen-head"><h1>Разговор</h1><span class="hint">здесь будет чат</span></div>
-    <div class="card placeholder">
-      <p>Окно разговора появится на этапе 1. Отвечать пока будет заглушка — модель подключим на этапе 9.</p>
+    <div class="screen-head">
+      <h1>Разговор</h1>
+      <span class="hint">Тим спрашивает</span>
+    </div>
+
+    <div class="card chat">
+      <div class="chat-scroll" id="chat-scroll"></div>
+
+      <div class="composer">
+        <div class="chips" id="chips"></div>
+        <div class="input-row">
+          <textarea id="chat-input" placeholder="Напишите ответ…"></textarea>
+          <button class="btn btn-primary" id="chat-send">Отправить</button>
+        </div>
+      </div>
     </div>
   </section>
 
+  <!-- ============ ЗНАНИЯ ============ -->
   <section class="screen" id="screen-knowledge">
-    <div class="screen-head"><h1>Знания</h1><span class="hint">здесь будет список записей</span></div>
-    <div class="card placeholder">
-      <p>Список накопленного опыта, правка и удаление — этапы 2 и 5.</p>
+    <div class="screen-head">
+      <h1>Знания</h1>
+      <span class="hint" id="knowledge-count"></span>
+    </div>
+
+    <div class="card card-fill">
+      <input class="search" id="search" placeholder="Поиск по записям…">
+      <div class="filters" id="filters"></div>
+      <div class="records" id="records"></div>
     </div>
   </section>
 
+  <!-- ============ КАПСУЛА ============ -->
   <section class="screen" id="screen-capsule">
-    <div class="screen-head"><h1>Капсула опыта</h1><span class="hint">здесь будет экспорт</span></div>
-    <div class="card placeholder">
-      <p>Выбор разделов и сборка архива — этап 6.</p>
+    <div class="screen-head">
+      <h1>Капсула опыта</h1>
+      <span class="hint">экспорт для других ИИ</span>
+    </div>
+
+    <div class="card">
+      <div class="block-title">Что войдёт в файл</div>
+      <div id="capsule-rows"></div>
+
+      <div class="export-box">
+        <span id="capsule-summary"></span>
+        <button class="btn btn-primary" disabled>Скачать капсулу</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="block-title">Что внутри файла</div>
+      <p class="hint zero-margin">
+        manifest.json — паспорт: версия, владелец, права · разделы в jsonl ·
+        digest.md — выжимка обычным текстом, её можно вставить в любой чат.
+      </p>
     </div>
   </section>
 
+  <!-- ============ НАСТРОЙКИ ============ -->
   <section class="screen" id="screen-settings">
-    <div class="screen-head"><h1>Настройки</h1><span class="hint">здесь будут согласия</span></div>
-    <div class="card placeholder">
-      <p>Согласия на хранение и экспорт, удаление данных — этап 5.</p>
+    <div class="screen-head">
+      <h1>Настройки</h1>
+    </div>
+
+    <div class="card">
+      <div id="settings-rows"></div>
+    </div>
+
+    <div class="card">
+      <div class="block-title">Опасная зона</div>
+      <div class="cap-row danger-row">
+        <span class="cap-name">Удалить все данные и питомца</span>
+        <button class="btn btn-danger" disabled>Удалить</button>
+      </div>
     </div>
   </section>
 
 </main>
 
+<script src="data.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
