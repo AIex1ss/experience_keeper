@@ -1,11 +1,15 @@
 // Главный процесс приложения.
 // Здесь создаются окна: обычное окно приложения и прозрачный слой с питомцем.
 
-const { app, BrowserWindow, screen, Menu } = require('electron');
+const { app, BrowserWindow, screen, Menu, ipcMain } = require('electron');
 const path = require('path');
+const { createStore } = require('./store');
 
 let mainWindow = null;
 let petWindow = null;
+
+// Файл данных: папка приложения в профиле Windows.
+const store = createStore(path.join(app.getPath('userData'), 'data.json'));
 
 // Размер рабочего стола без панели задач (в CSS-пикселях, с учётом масштаба Windows).
 const area = () => screen.getPrimaryDisplay().workAreaSize;
@@ -114,6 +118,16 @@ app.whenReady().then(() => {
   // Убираем стандартное меню Electron (File / Edit / View): в продукте его не будет.
   Menu.setApplicationMenu(null);
 
+  // Окна просят данные через эти два канала. Больше им ничего не разрешено.
+  ipcMain.handle('store:load', () => store.load());
+  ipcMain.handle('store:save', (_event, data) => {
+    store.save(data);
+    return true;
+  });
+  ipcMain.handle('store:path', () => store.file());
+
+  console.log('DATA: ' + store.file());
+
   const d = screen.getPrimaryDisplay();
   console.log('DISPLAY: size=' + JSON.stringify(d.size) + ' workArea=' + JSON.stringify(d.workArea) +
     ' scale=' + d.scaleFactor);
@@ -123,6 +137,7 @@ app.whenReady().then(() => {
   console.log('READY: окна созданы');
 
   if (process.argv.includes('--selftest')) runSelfTest();
+  if (process.argv.includes('--ui-test')) require('./test').runUiTest({ mainWindow, app, store });
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {

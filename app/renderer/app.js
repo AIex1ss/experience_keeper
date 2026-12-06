@@ -1,8 +1,15 @@
-// Отрисовка экранов из data.js.
-// Задача этапа 1: экраны наполнены, переключаются и фильтруются.
-// Данные ненастоящие; чтение с диска появится на этапе 2.
+// Отрисовка экранов и связь с хранилищем.
+//
+// Порядок работы:
+//   1. при запуске просим у main данные с диска;
+//   2. нет файла — берём образец из data.js и сразу сохраняем его;
+//   3. любое изменение (галочка, переключатель, сообщение) уходит на диск
+//      с небольшой задержкой, чтобы не писать файл на каждый клик.
 
-// --- маленький помощник: создать элемент с текстом и классами ---
+let DATA = DEFAULT_DATA;
+let saveTimer = null;
+
+// --- помощники ---
 function el(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -24,107 +31,135 @@ function countText(n, forms) {
   return n + ' ' + plural(n, forms);
 }
 
-/* ================= боковое меню ================= */
-
-const navItems = document.querySelectorAll('.nav-item');
-
-for (const item of navItems) {
-  item.addEventListener('click', () => {
-    const name = item.dataset.screen;
-
-    for (const other of navItems) other.classList.remove('active');
-    item.classList.add('active');
-
-    for (const screen of document.querySelectorAll('.screen')) {
-      screen.classList.remove('active');
-    }
-    document.getElementById('screen-' + name).classList.add('active');
-  });
+// Запись на диск с задержкой: 400 мс после последнего изменения.
+function saveSoon() {
+  if (!window.keeper) return; // в браузере без Electron сохранять некуда
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    window.keeper.save(DATA).catch((err) => {
+      console.error('SAVE FAILED', err);
+    });
+  }, 400);
 }
 
-document.getElementById('side-name').textContent = DATA.pet.name;
-document.getElementById('side-status').textContent =
-  DATA.pet.stage + ' · опыт ' + DATA.pet.xp + ' из ' + DATA.pet.xpMax;
+/* ================= боковое меню ================= */
+
+function renderSidebar() {
+  document.getElementById('side-name').textContent = DATA.pet.name;
+  document.getElementById('side-status').textContent =
+    DATA.pet.stage + ' · опыт ' + DATA.pet.xp + ' из ' + DATA.pet.xpMax;
+}
+
+function wireNav() {
+  const navItems = document.querySelectorAll('.nav-item');
+  for (const item of navItems) {
+    item.addEventListener('click', () => {
+      const name = item.dataset.screen;
+
+      for (const other of navItems) other.classList.remove('active');
+      item.classList.add('active');
+
+      for (const screen of document.querySelectorAll('.screen')) {
+        screen.classList.remove('active');
+      }
+      document.getElementById('screen-' + name).classList.add('active');
+    });
+  }
+}
 
 /* ================= питомец ================= */
 
-document.getElementById('pet-day').textContent = 'день ' + DATA.pet.day;
-document.getElementById('pet-name').textContent = DATA.pet.name;
-document.getElementById('pet-stage').textContent =
-  DATA.pet.stage + ' · стадия ' + DATA.pet.stageIndex + ' из ' + DATA.pet.stagesTotal;
+function renderPet() {
+  document.getElementById('pet-day').textContent = 'день ' + DATA.pet.day;
+  document.getElementById('pet-name').textContent = DATA.pet.name;
+  document.getElementById('pet-stage').textContent =
+    DATA.pet.stage + ' · стадия ' + DATA.pet.stageIndex + ' из ' + DATA.pet.stagesTotal;
 
-const petBar = document.getElementById('pet-bar');
-petBar.style.width = Math.round(DATA.pet.xp / DATA.pet.xpMax * 100) + '%';
-document.getElementById('pet-xp').textContent = 'опыт ' + DATA.pet.xp + ' из ' + DATA.pet.xpMax;
-document.getElementById('pet-left').textContent =
-  'до следующей стадии — ' + (DATA.pet.xpMax - DATA.pet.xp);
+  const petBar = document.getElementById('pet-bar');
+  petBar.style.width = Math.round(DATA.pet.xp / DATA.pet.xpMax * 100) + '%';
+  document.getElementById('pet-xp').textContent = 'опыт ' + DATA.pet.xp + ' из ' + DATA.pet.xpMax;
+  document.getElementById('pet-left').textContent =
+    'до следующей стадии — ' + (DATA.pet.xpMax - DATA.pet.xp);
 
-const quality = document.getElementById('quality');
-for (const q of DATA.quality) {
-  const row = el('div', 'quality-row');
-  row.append(el('span', '', q.name));
-  const bar = el('span', 'bar');
-  const fill = el('i');
-  fill.style.width = q.value + '%';
-  bar.append(fill);
-  row.append(bar);
-  quality.append(row);
-}
+  const quality = document.getElementById('quality');
+  quality.innerHTML = '';
+  for (const q of DATA.quality) {
+    const row = el('div', 'quality-row');
+    row.append(el('span', '', q.name));
+    const bar = el('span', 'bar');
+    const fill = el('i');
+    fill.style.width = q.value + '%';
+    bar.append(fill);
+    row.append(bar);
+    quality.append(row);
+  }
 
-const growth = document.getElementById('growth');
-for (const g of DATA.growth) {
-  const rec = el('div', 'record');
-  const top = el('div', 'record-top');
-  top.append(el('span', 'record-title', g.title), el('span', 'tag', g.tag));
-  rec.append(top, el('div', 'record-body', g.text));
-  growth.append(rec);
+  const growth = document.getElementById('growth');
+  growth.innerHTML = '';
+  for (const g of DATA.growth) {
+    const rec = el('div', 'record');
+    const top = el('div', 'record-top');
+    top.append(el('span', 'record-title', g.title), el('span', 'tag', g.tag));
+    rec.append(top, el('div', 'record-body', g.text));
+    growth.append(rec);
+  }
 }
 
 /* ================= разговор ================= */
 
-const chatScroll = document.getElementById('chat-scroll');
-
 function addMessage(from, text, time) {
+  const scroll = document.getElementById('chat-scroll');
   const msg = el('div', 'msg msg-' + from, text);
   if (time) msg.append(el('span', 'msg-time', time));
-  chatScroll.append(msg);
-  chatScroll.scrollTop = chatScroll.scrollHeight;
+  scroll.append(msg);
+  scroll.scrollTop = scroll.scrollHeight;
   return msg;
 }
 
-for (const m of DATA.messages) addMessage(m.from, m.text, m.time);
+function renderChat() {
+  const scroll = document.getElementById('chat-scroll');
+  scroll.innerHTML = '';
+  for (const m of DATA.messages) addMessage(m.from, m.text, m.time);
 
-const chips = document.getElementById('chips');
-for (const text of DATA.chips) {
-  const chip = el('button', 'chip', text);
-  chip.type = 'button';
-  chip.addEventListener('click', () => {
-    document.getElementById('chat-input').value = text;
-    document.getElementById('chat-input').focus();
-  });
-  chips.append(chip);
+  const chips = document.getElementById('chips');
+  chips.innerHTML = '';
+  for (const text of DATA.chips) {
+    const chip = el('button', 'chip', text);
+    chip.type = 'button';
+    chip.addEventListener('click', () => {
+      document.getElementById('chat-input').value = text;
+      document.getElementById('chat-input').focus();
+    });
+    chips.append(chip);
+  }
 }
 
 let noticeShown = false;
-document.getElementById('chat-send').addEventListener('click', () => {
-  const input = document.getElementById('chat-input');
-  const text = input.value.trim();
-  if (!text) return;
 
-  const now = new Date();
-  const time = String(now.getHours()).padStart(2, '0') + ':' +
-               String(now.getMinutes()).padStart(2, '0');
+function wireChat() {
+  document.getElementById('chat-send').addEventListener('click', () => {
+    const input = document.getElementById('chat-input');
+    const text = input.value.trim();
+    if (!text) return;
 
-  addMessage('user', text, time);
-  input.value = '';
+    const now = new Date();
+    const time = String(now.getHours()).padStart(2, '0') + ':' +
+                 String(now.getMinutes()).padStart(2, '0');
 
-  // Честная заглушка: отвечать пока нечем, модель подключается на этапе 9.
-  if (!noticeShown) {
-    chatScroll.append(el('div', 'msg msg-note',
-      'Ответов пока нет: питомец научится отвечать на этапе 9, когда подключим модель.'));
-    noticeShown = true;
-  }
-});
+    addMessage('user', text, time);
+    input.value = '';
+
+    DATA.messages.push({ from: 'user', text: text, time: time });
+    saveSoon();
+
+    // Честная заглушка: отвечать пока нечем, модель подключается на этапе 9.
+    if (!noticeShown) {
+      document.getElementById('chat-scroll').append(el('div', 'msg msg-note',
+        'Ответов пока нет: питомец научится отвечать на этапе 9, когда подключим модель.'));
+      noticeShown = true;
+    }
+  });
+}
 
 /* ================= знания ================= */
 
@@ -132,24 +167,22 @@ const SECTIONS = ['Все', 'Память', 'Знания', 'Опыт', 'Нав�
 let activeSection = 'Все';
 let searchText = '';
 
-const filters = document.getElementById('filters');
-for (const section of SECTIONS) {
-  const chip = el('button', 'filter', section);
-  chip.type = 'button';
-  if (section === activeSection) chip.classList.add('active');
-  chip.addEventListener('click', () => {
-    activeSection = section;
-    for (const other of filters.children) other.classList.remove('active');
-    chip.classList.add('active');
-    renderRecords();
-  });
-  filters.append(chip);
-}
+function renderFilters() {
+  const filters = document.getElementById('filters');
+  filters.innerHTML = '';
 
-document.getElementById('search').addEventListener('input', (event) => {
-  searchText = event.target.value.trim().toLowerCase();
-  renderRecords();
-});
+  for (const section of SECTIONS) {
+    const chip = el('button', 'filter', section);
+    chip.type = 'button';
+    if (section === activeSection) chip.classList.add('active');
+    chip.addEventListener('click', () => {
+      activeSection = section;
+      renderFilters();
+      renderRecords();
+    });
+    filters.append(chip);
+  }
+}
 
 function renderRecords() {
   const list = document.getElementById('records');
@@ -182,6 +215,11 @@ function renderRecords() {
     const box = document.createElement('input');
     box.type = 'checkbox';
     box.checked = r.shareable;
+    box.addEventListener('change', () => {
+      r.shareable = box.checked;
+      renderKnowledgeHead();
+      saveSoon();
+    });
     label.append(box, document.createTextNode(' делиться'));
 
     foot.append(label);
@@ -190,16 +228,21 @@ function renderRecords() {
   }
 }
 
-renderRecords();
+function renderKnowledgeHead() {
+  const shareableCount = DATA.records.filter((r) => r.shareable).length;
+  document.getElementById('knowledge-count').textContent =
+    countText(DATA.records.length, ['запись', 'записи', 'записей']) +
+    ' · ' + shareableCount + ' доступны для капсулы';
+}
 
-const shareableCount = DATA.records.filter((r) => r.shareable).length;
-document.getElementById('knowledge-count').textContent =
-  countText(DATA.records.length, ['запись', 'записи', 'записей']) +
-  ' · ' + shareableCount + ' доступны для капсулы';
+function wireKnowledge() {
+  document.getElementById('search').addEventListener('input', (event) => {
+    searchText = event.target.value.trim().toLowerCase();
+    renderRecords();
+  });
+}
 
 /* ================= капсула ================= */
-
-const capsuleRows = document.getElementById('capsule-rows');
 
 function updateCapsuleSummary() {
   let chosen = 0;
@@ -213,44 +256,89 @@ function updateCapsuleSummary() {
     '. Выжимка <b>digest.md</b> собирается всегда.';
 }
 
-for (const section of DATA.capsule) {
-  const row = el('div', 'cap-row');
+function renderCapsule() {
+  const rows = document.getElementById('capsule-rows');
+  rows.innerHTML = '';
 
-  const name = el('span', 'cap-name', section.name);
-  const forms = section.unit === 'файл'
-    ? ['файл', 'файла', 'файлов']
-    : ['запись', 'записи', 'записей'];
-  name.append(el('span', 'cap-count', countText(section.count, forms)));
+  for (const section of DATA.capsule) {
+    const row = el('div', 'cap-row');
 
-  const label = el('label', 'switch');
-  const box = document.createElement('input');
-  box.type = 'checkbox';
-  box.checked = section.enabled;
-  box.addEventListener('change', () => {
-    section.enabled = box.checked;
-    updateCapsuleSummary();
-  });
-  label.append(box, el('span'));
+    const name = el('span', 'cap-name', section.name);
+    const forms = section.unit === 'файл'
+      ? ['файл', 'файла', 'файлов']
+      : ['запись', 'записи', 'записей'];
+    name.append(el('span', 'cap-count', countText(section.count, forms)));
 
-  row.append(name, label);
-  capsuleRows.append(row);
+    const label = el('label', 'switch');
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.checked = section.enabled;
+    box.addEventListener('change', () => {
+      section.enabled = box.checked;
+      updateCapsuleSummary();
+      saveSoon();
+    });
+    label.append(box, el('span'));
+
+    row.append(name, label);
+    rows.append(row);
+  }
+
+  updateCapsuleSummary();
 }
-
-updateCapsuleSummary();
 
 /* ================= настройки ================= */
 
-const settingsRows = document.getElementById('settings-rows');
+function renderSettings() {
+  const rows = document.getElementById('settings-rows');
+  rows.innerHTML = '';
 
-for (const setting of DATA.settings) {
-  const row = el('div', 'cap-row');
+  for (const setting of DATA.settings) {
+    const row = el('div', 'cap-row');
 
-  const label = el('label', 'switch');
-  const box = document.createElement('input');
-  box.type = 'checkbox';
-  box.checked = setting.enabled;
-  label.append(box, el('span'));
+    const label = el('label', 'switch');
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.checked = setting.enabled;
+    box.addEventListener('change', () => {
+      setting.enabled = box.checked;
+      saveSoon();
+    });
+    label.append(box, el('span'));
 
-  row.append(el('span', 'cap-name', setting.name), label);
-  settingsRows.append(row);
+    row.append(el('span', 'cap-name', setting.name), label);
+    rows.append(row);
+  }
 }
+
+/* ================= запуск ================= */
+
+function renderAll() {
+  renderSidebar();
+  renderPet();
+  renderChat();
+  renderKnowledgeHead();
+  renderFilters();
+  renderRecords();
+  renderCapsule();
+  renderSettings();
+}
+
+async function boot() {
+  if (window.keeper) {
+    const saved = await window.keeper.load();
+    if (saved) {
+      DATA = saved;
+    } else {
+      // Первый запуск: сохраняем образец, чтобы файл данных появился сразу.
+      await window.keeper.save(DATA);
+    }
+  }
+
+  wireNav();
+  wireChat();
+  wireKnowledge();
+  renderAll();
+}
+
+boot();

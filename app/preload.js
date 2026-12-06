@@ -1,11 +1,18 @@
 // Мост между окнами и системой.
-// Пока пустой: на следующих этапах здесь появятся функции для чтения и записи
-// опыта, вызова модели и сборки капсулы. Через preload окна получают только то,
-// что мы явно разрешим — так интерфейс не имеет доступа ко всей системе.
+// Окна не имеют прямого доступа к диску: всё, что им разрешено, перечислено здесь.
 
-const { contextBridge } = require('electron');
+const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('keeper', {
-  version: '0.1.0',
-  stage: 'каркас'
+  version: '0.2.0',
+  stage: 'хранилище',
+
+  // Прочитать сохранённые данные. null — данных ещё нет, это первый запуск.
+  load: () => ipcRenderer.invoke('store:load'),
+
+  // Записать данные целиком. Возвращает true, если запись удалась.
+  save: (data) => ipcRenderer.invoke('store:save', data),
+
+  // Путь к файлу данных — чтобы показать его в интерфейсе.
+  dataPath: () => ipcRenderer.invoke('store:path')
 });
