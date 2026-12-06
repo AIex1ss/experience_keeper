@@ -21,6 +21,7 @@
     <button class="nav-item" data-screen="chat"><span class="nav-icon">✎</span>Разговор</button>
     <button class="nav-item" data-screen="knowledge"><span class="nav-icon">▤</span>Знания</button>
     <button class="nav-item" data-screen="capsule"><span class="nav-icon">⬒</span>Капсула</button>
+    <button class="nav-item" data-screen="pets"><span class="nav-icon">❋</span>Питомцы</button>
     <button class="nav-item" data-screen="settings"><span class="nav-icon">⚙</span>Настройки</button>
   </nav>
 
@@ -41,25 +42,7 @@
 
     <div class="card">
       <div class="pet-hero">
-        <div class="pet-portrait">
-          <svg width="132" height="132" viewBox="0 0 200 200" role="img" aria-label="Питомец">
-            <defs>
-              <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0" stop-color="#A6DCBB"/><stop offset="1" stop-color="#5DA57C"/>
-              </linearGradient>
-            </defs>
-            <ellipse cx="100" cy="184" rx="54" ry="7" fill="#000" opacity=".07"/>
-            <path d="M100 26c34 0 58 27 58 60 0 38-26 66-58 66s-58-28-58-66c0-33 24-60 58-60z" fill="url(#body)"/>
-            <ellipse cx="100" cy="140" rx="34" ry="24" fill="#DFF3E6" opacity=".55"/>
-            <ellipse cx="78" cy="92" rx="10" ry="12" fill="#20302A"/>
-            <ellipse cx="122" cy="92" rx="10" ry="12" fill="#20302A"/>
-            <circle cx="81" cy="88" r="3.4" fill="#fff"/><circle cx="125" cy="88" r="3.4" fill="#fff"/>
-            <path d="M92 114q8 8 16 0" stroke="#20302A" stroke-width="3" fill="none" stroke-linecap="round"/>
-            <ellipse cx="66" cy="110" rx="8" ry="5" fill="#F2A5A5" opacity=".5"/>
-            <ellipse cx="134" cy="110" rx="8" ry="5" fill="#F2A5A5" opacity=".5"/>
-            <path d="M100 26c0-10 6-16 14-18-2 10-6 15-14 18z" fill="#4E9C6F"/>
-          </svg>
-        </div>
+        <div class="pet-portrait" id="pet-portrait"></div>
         <div class="pet-info">
           <h2 class="pet-name" id="pet-name"></h2>
           <div class="pet-stage" id="pet-stage"></div>
@@ -149,6 +132,15 @@
     </div>
   </section>
 
+  <!-- ============ ПИТОМЦЫ ============ -->
+  <section class="screen" id="screen-pets">
+    <div class="screen-head">
+      <h1>Питомцы</h1>
+      <span class="hint" id="pets-hint"></span>
+    </div>
+    <div class="pets-grid" id="pets-grid"></div>
+  </section>
+
   <!-- ============ НАСТРОЙКИ ============ -->
   <section class="screen" id="screen-settings">
     <div class="screen-head">
@@ -172,6 +164,7 @@
 
 <script src="data.js"></script>
 <script src="memory.js"></script>
+<script src="progress.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

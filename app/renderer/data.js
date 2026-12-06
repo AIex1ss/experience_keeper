@@ -3,26 +3,56 @@
 // образцом: из него берутся записи, если файла данных ещё нет.
 
 const DEFAULT_DATA = {
+  // Питомец. Опыт, стадия и качество не хранятся: они считаются
+  // из записей по правилам (см. progress.js).
   pet: {
     name: 'Тим',
-    day: 12,
-    stage: 'Детёныш',
-    stageIndex: 1,
-    stagesTotal: 3,
-    xp: 12,
-    xpMax: 40
+    day: 12
   },
 
-  quality: [
-    { name: 'Новизна', value: 62 },
-    { name: 'Конкретность', value: 44 },
-    { name: 'Проверяемость', value: 71 },
-    { name: 'Применимость', value: 35 }
-  ],
-
-  growth: [
-    { title: 'Стал Детёнышем', tag: 'эволюция', text: '10 ноября · после 6 записей о работе' },
-    { title: 'Появилась привычка задавать уточняющие вопросы', tag: 'навык', text: '12 ноября · после разбора ошибки со сроками' }
+  // Коллекция: текущий питомец и те, кто может появиться позже.
+  pets: [
+    {
+      id: 'tim',
+      name: 'Тим',
+      species: 'Древесный',
+      character: 'Спокойный',
+      text: 'Первый питомец. Собирает опыт и задаёт уточняющие вопросы.',
+      colorTop: '#A6DCBB',
+      colorBottom: '#5DA57C',
+      current: true,
+      unlocked: true
+    },
+    {
+      id: 'mira',
+      name: 'Мира',
+      species: 'Луговая',
+      character: 'Любопытная',
+      text: 'Появится, когда опыт перевалит за сотню. Любит расспрашивать о мелочах.',
+      colorTop: '#BFE0F2',
+      colorBottom: '#5E93B8',
+      unlocked: false
+    },
+    {
+      id: 'klyop',
+      name: 'Клёп',
+      species: 'Болотный',
+      character: 'Ворчливый',
+      text: 'Сначала проверяет, потом делает. Не терпит «примерно» и «как-нибудь».',
+      colorTop: '#D8E7A8',
+      colorBottom: '#8A9E4A',
+      unlocked: false
+    },
+    {
+      id: 'sonya',
+      name: 'Соня',
+      species: 'Ночная',
+      character: 'Задумчивая',
+      text: 'Замечает, что вы откладываете, и спрашивает об этом первой.',
+      colorTop: '#D6C6EC',
+      colorBottom: '#7C63A6',
+      unlocked: false
+    }
   ],
 
   messages: [

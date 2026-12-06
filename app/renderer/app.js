@@ -45,9 +45,11 @@ function saveSoon() {
 /* ================= боковое меню ================= */
 
 function renderSidebar() {
+  const xp = PROGRESS.totalXp(DATA.records);
+  const stage = PROGRESS.stageFor(xp);
+
   document.getElementById('side-name').textContent = DATA.pet.name;
-  document.getElementById('side-status').textContent =
-    DATA.pet.stage + ' · опыт ' + DATA.pet.xp + ' из ' + DATA.pet.xpMax;
+  document.getElementById('side-status').textContent = stage.name + ' · опыт ' + xp;
 }
 
 function wireNav() {
@@ -69,39 +71,128 @@ function wireNav() {
 
 /* ================= питомец ================= */
 
+// Рисунок питомца: одна и та же форма, разные цвета — для коллекции.
+// id градиента уникальный, иначе карточки перекрасят друг друга.
+let svgSeq = 0;
+
+function petSvg(top, bottom, size) {
+  svgSeq += 1;
+  const id = 'petgrad' + svgSeq;
+
+  return '<svg viewBox="0 0 200 200" width="' + size + '" height="' + size +
+    '" role="img" aria-label="Питомец">' +
+    '<defs><linearGradient id="' + id + '" x1="0" y1="0" x2="0" y2="1">' +
+    '<stop offset="0" stop-color="' + top + '"/>' +
+    '<stop offset="1" stop-color="' + bottom + '"/>' +
+    '</linearGradient></defs>' +
+    '<ellipse cx="100" cy="184" rx="54" ry="7" fill="#000" opacity=".07"/>' +
+    '<path d="M100 26c34 0 58 27 58 60 0 38-26 66-58 66s-58-28-58-66c0-33 24-60 58-60z" fill="url(#' + id + ')"/>' +
+    '<ellipse cx="100" cy="140" rx="34" ry="24" fill="#DFF3E6" opacity=".55"/>' +
+    '<ellipse cx="78" cy="92" rx="10" ry="12" fill="#20302A"/>' +
+    '<ellipse cx="122" cy="92" rx="10" ry="12" fill="#20302A"/>' +
+    '<circle cx="81" cy="88" r="3.4" fill="#fff"/><circle cx="125" cy="88" r="3.4" fill="#fff"/>' +
+    '<path d="M92 114q8 8 16 0" stroke="#20302A" stroke-width="3" fill="none" stroke-linecap="round"/>' +
+    '<ellipse cx="66" cy="110" rx="8" ry="5" fill="#F2A5A5" opacity=".5"/>' +
+    '<ellipse cx="134" cy="110" rx="8" ry="5" fill="#F2A5A5" opacity=".5"/>' +
+    '<path d="M100 26c0-10 6-16 14-18-2 10-6 15-14 18z" fill="' + bottom + '"/>' +
+    '</svg>';
+}
+
+function currentPet() {
+  return DATA.pets.find((p) => p.current) || DATA.pets[0];
+}
+
 function renderPet() {
+  const xp = PROGRESS.totalXp(DATA.records);
+  const stage = PROGRESS.stageFor(xp);
+  const pet = currentPet();
+
   document.getElementById('pet-day').textContent = 'день ' + DATA.pet.day;
   document.getElementById('pet-name').textContent = DATA.pet.name;
   document.getElementById('pet-stage').textContent =
-    DATA.pet.stage + ' · стадия ' + DATA.pet.stageIndex + ' из ' + DATA.pet.stagesTotal;
+    stage.name + ' · стадия ' + (stage.index + 1) + ' из ' + stage.total;
 
-  const petBar = document.getElementById('pet-bar');
-  petBar.style.width = Math.round(DATA.pet.xp / DATA.pet.xpMax * 100) + '%';
-  document.getElementById('pet-xp').textContent = 'опыт ' + DATA.pet.xp + ' из ' + DATA.pet.xpMax;
-  document.getElementById('pet-left').textContent =
-    'до следующей стадии — ' + (DATA.pet.xpMax - DATA.pet.xp);
+  document.getElementById('pet-portrait').innerHTML =
+    petSvg(pet.colorTop, pet.colorBottom, 132);
+
+  // Полоска показывает путь внутри текущей стадии, а не от нуля.
+  const bar = document.getElementById('pet-bar');
+  const labelLeft = document.getElementById('pet-xp');
+  const labelRight = document.getElementById('pet-left');
+
+  if (stage.nextFrom === null) {
+    bar.style.width = '100%';
+    labelLeft.textContent = 'опыт ' + xp;
+    labelRight.textContent = 'максимальная стадия';
+  } else {
+    const width = (xp - stage.from) / (stage.nextFrom - stage.from) * 100;
+    bar.style.width = Math.max(2, Math.min(100, Math.round(width))) + '%';
+    labelLeft.textContent = 'опыт ' + xp + ' из ' + stage.nextFrom;
+    labelRight.textContent = 'до ' + stage.nextName + ' — ' + (stage.nextFrom - xp);
+  }
 
   const quality = document.getElementById('quality');
   quality.innerHTML = '';
-  for (const q of DATA.quality) {
+  for (const q of PROGRESS.averages(DATA.records)) {
     const row = el('div', 'quality-row');
     row.append(el('span', '', q.name));
-    const bar = el('span', 'bar');
+    const barBox = el('span', 'bar');
     const fill = el('i');
     fill.style.width = q.value + '%';
-    bar.append(fill);
-    row.append(bar);
+    barBox.append(fill);
+    row.append(barBox);
     quality.append(row);
   }
 
+  // «Как он вырос»: не выдуманные события, а записи, которые дали больше опыта.
   const growth = document.getElementById('growth');
   growth.innerHTML = '';
-  for (const g of DATA.growth) {
+
+  for (const item of PROGRESS.topRecords(DATA.records, 3)) {
     const rec = el('div', 'record');
     const top = el('div', 'record-top');
-    top.append(el('span', 'record-title', g.title), el('span', 'tag', g.tag));
-    rec.append(top, el('div', 'record-body', g.text));
+    top.append(el('span', 'record-title', item.record.title),
+      el('span', 'tag', 'вес ' + item.score.total + ' из 12'));
+    rec.append(top, el('div', 'record-body',
+      item.record.section + ' · ' + item.record.date));
     growth.append(rec);
+  }
+
+  if (!DATA.records.length) {
+    growth.append(el('div', 'empty', 'Пока нет записей — расти не из чего.'));
+  }
+}
+
+/* ================= питомцы (коллекция) ================= */
+
+function renderPets() {
+  const grid = document.getElementById('pets-grid');
+  grid.innerHTML = '';
+
+  const unlocked = DATA.pets.filter((p) => p.unlocked).length;
+  document.getElementById('pets-hint').textContent =
+    'открыто: ' + unlocked + ' из ' + DATA.pets.length;
+
+  for (const pet of DATA.pets) {
+    const card = el('div', 'pet-card');
+    if (!pet.unlocked) card.classList.add('locked');
+
+    const art = el('div', 'pet-card-art');
+    art.innerHTML = petSvg(pet.colorTop, pet.colorBottom, 96);
+
+    const top = el('div', 'pet-card-top');
+    const badge = pet.current
+      ? el('span', 'badge badge-now', 'ваш питомец')
+      : pet.unlocked
+        ? el('span', 'badge', 'открыт')
+        : el('span', 'badge badge-locked', 'скоро');
+    top.append(el('span', 'pet-card-name', pet.name), badge);
+
+    card.append(art, top,
+      el('div', 'pet-card-species', pet.species + ' · ' + pet.character),
+      el('div', 'pet-card-text', pet.text));
+
+    grid.append(card);
   }
 }
 
@@ -362,6 +453,7 @@ function renderAll() {
   renderFilters();
   renderRecords();
   renderCapsule();
+  renderPets();
   renderSettings();
 }
 
@@ -370,6 +462,9 @@ async function boot() {
     const saved = await window.keeper.load();
     if (saved) {
       DATA = saved;
+      // Файл, сохранённый до появления коллекции, не знает про DATA.pets.
+      if (!DATA.pets) DATA.pets = DEFAULT_DATA.pets;
+      if (!DATA.pet) DATA.pet = DEFAULT_DATA.pet;
     } else {
       // Первый запуск: сохраняем образец, чтобы файл данных появился сразу.
       await window.keeper.save(DATA);

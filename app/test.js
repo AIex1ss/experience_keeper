@@ -107,4 +107,44 @@ async function runMemoryTest({ mainWindow, app }) {
   app.quit();
 }
 
-module.exports = { runUiTest, runMemoryTest };
+// Проверка оценки и коллекции: опыт, стадия, веса записей, карточки питомцев.
+// Запуск: electron . --progress-test
+async function runProgressTest({ mainWindow, app }) {
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  await wait(2500);
+
+  const result = await mainWindow.webContents.executeJavaScript(`(() => {
+    const xp = PROGRESS.totalXp(DATA.records);
+    const stage = PROGRESS.stageFor(xp);
+
+    const perRecord = PROGRESS.scoreAll(DATA.records).map((item) => ({
+      title: item.record.title,
+      total: item.score.total,
+      novelty: item.score.novelty,
+      concreteness: item.score.concreteness,
+      verifiability: item.score.verifiability,
+      applicability: item.score.applicability
+    }));
+
+    document.querySelector('[data-screen="pets"]').click();
+    const cards = document.querySelectorAll('.pet-card');
+
+    return {
+      xp: xp,
+      stage: stage.name,
+      stageIndex: stage.index,
+      next: stage.nextName,
+      nextFrom: stage.nextFrom,
+      perRecord: perRecord,
+      petCards: cards.length,
+      lockedCards: document.querySelectorAll('.pet-card.locked').length,
+      currentBadge: (document.querySelector('.badge-now') || {}).textContent
+    };
+  })()`);
+
+  console.log('PROGRESS: ' + JSON.stringify(result));
+  app.quit();
+}
+
+module.exports = { runUiTest, runMemoryTest, runProgressTest };

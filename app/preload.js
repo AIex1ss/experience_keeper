@@ -4,8 +4,8 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('keeper', {
-  version: '0.2.0',
-  stage: 'хранилище',
+  version: '0.4.0',
+  stage: 'оценка и рост',
 
   // Прочитать сохранённые данные. null — данных ещё нет, это первый запуск.
   load: () => ipcRenderer.invoke('store:load'),

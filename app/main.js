@@ -88,7 +88,7 @@ function createPetWindow() {
 function runSelfTest() {
   const fs = require('fs');
   const os = require('os');
-  const screens = ['pet', 'chat', 'knowledge', 'capsule', 'settings'];
+  const screens = ['pet', 'chat', 'knowledge', 'capsule', 'pets', 'settings'];
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
   setTimeout(async () => {
@@ -144,6 +144,7 @@ app.whenReady().then(() => {
   if (process.argv.includes('--selftest')) runSelfTest();
   if (process.argv.includes('--ui-test')) require('./test').runUiTest({ mainWindow, app, store });
   if (process.argv.includes('--memory-test')) require('./test').runMemoryTest({ mainWindow, app });
+  if (process.argv.includes('--progress-test')) require('./test').runProgressTest({ mainWindow, app });
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
