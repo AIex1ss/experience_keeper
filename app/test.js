@@ -37,4 +37,74 @@ async function runUiTest({ mainWindow, app, store }) {
   app.quit();
 }
 
-module.exports = { runUiTest };
+// Проверка памяти: поиск по словам и выдача найденного в разговоре.
+// Запуск: electron . --memory-test
+async function runMemoryTest({ mainWindow, app }) {
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  await wait(2500);
+
+  const result = await mainWindow.webContents.executeJavaScript(`(() => {
+    document.querySelector('[data-screen="chat"]').click();
+
+    document.getElementById('chat-input').value = 'что помогло со сроками отчёта';
+    document.getElementById('chat-send').click();
+
+    const cards = document.querySelectorAll('.memory-card');
+    const last = cards[cards.length - 1];
+
+    const afterSearch = {
+      cards: cards.length,
+      head: last.querySelector('.memory-head').textContent,
+      titles: Array.from(last.querySelectorAll('.memory-title')).map((n) => n.textContent),
+      foot: Array.from(last.querySelectorAll('.memory-foot')).map((n) => n.textContent)
+    };
+
+    return { afterSearch };
+  })()`);
+
+  console.log('MEMORY: search=' + JSON.stringify(result.afterSearch));
+
+  // Снимок карточки поиска — чтобы проверить её глазами.
+  // Окно поднимаем наверх: скрытое окно не перерисовывается и снимок будет старым.
+  mainWindow.show();
+  mainWindow.focus();
+  await wait(500);
+
+  const fs = require('fs');
+  const os = require('os');
+  const path = require('path');
+  const image = await mainWindow.webContents.capturePage();
+  const file = path.join(os.tmpdir(), 'keeper_memory_search.png');
+  fs.writeFileSync(file, image.toPNG());
+  console.log('SHOT: ' + file);
+
+  const afterAll = await mainWindow.webContents.executeJavaScript(`(() => {
+    document.getElementById('memory-all').click();
+    const all = document.querySelectorAll('.memory-card');
+    const allLast = all[all.length - 1];
+
+    // Заодно проверяем, что поиск в «Знаниях» работает тем же модулем.
+    document.querySelector('[data-screen="knowledge"]').click();
+    const box = document.getElementById('search');
+    box.value = 'срок';
+    box.dispatchEvent(new Event('input'));
+    const found = document.querySelectorAll('#records .record').length;
+    box.value = '';
+    box.dispatchEvent(new Event('input'));
+    const restored = document.querySelectorAll('#records .record').length;
+
+    return {
+      cards: all.length,
+      head: allLast.querySelector('.memory-head').textContent,
+      items: allLast.querySelectorAll('.memory-item').length,
+      knowledgeFound: found,
+      knowledgeRestored: restored
+    };
+  })()`);
+
+  console.log('MEMORY: all=' + JSON.stringify(afterAll));
+  app.quit();
+}
+
+module.exports = { runUiTest, runMemoryTest };

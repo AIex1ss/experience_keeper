@@ -136,7 +136,48 @@ function renderChat() {
 
 let noticeShown = false;
 
+// Карточка памяти: показывает записи, найденные по словам из вопроса.
+// Это не ответ питомца, а найденное — так и подписано.
+function showMemory(query) {
+  const words = MEMORY.usedWords(query);
+  const results = query ? MEMORY.search(DATA.records, query) : DATA.records;
+
+  const card = el('div', 'memory-card');
+  const head = query
+    ? 'Память · ' + countText(results.length, ['запись', 'записи', 'записей'])
+    : 'Память · всё, что помню';
+  card.append(el('div', 'memory-head', head));
+
+  if (!results.length) {
+    card.append(el('div', 'memory-empty', 'По этим словам ничего не нашлось.'));
+  } else {
+    for (const r of results.slice(0, 6)) {
+      const item = el('div', 'memory-item');
+      const top = el('div', 'memory-top');
+      const tag = el('span', 'tag', r.section);
+      if (r.section === 'Ошибка') tag.classList.add('tag-amber');
+      top.append(el('span', 'memory-title', r.title), tag);
+      item.append(top, el('div', 'memory-body', r.body), el('div', 'memory-foot', r.date));
+      card.append(item);
+    }
+    if (results.length > 6) {
+      card.append(el('div', 'memory-foot', 'и ещё ' + (results.length - 6)));
+    }
+  }
+
+  if (words.length) {
+    card.append(el('div', 'memory-foot', 'Искал по словам: ' + words.join(', ')));
+  }
+
+  const scroll = document.getElementById('chat-scroll');
+  scroll.append(card);
+  // Прокручиваем к началу карточки: иначе при длинном списке видно только хвост.
+  card.scrollIntoView({ block: 'start' });
+}
+
 function wireChat() {
+  document.getElementById('memory-all').addEventListener('click', () => showMemory(''));
+
   document.getElementById('chat-send').addEventListener('click', () => {
     const input = document.getElementById('chat-input');
     const text = input.value.trim();
@@ -151,6 +192,9 @@ function wireChat() {
 
     DATA.messages.push({ from: 'user', text: text, time: time });
     saveSoon();
+
+    // Пока модели нет, показываем найденное по словам.
+    showMemory(text);
 
     // Честная заглушка: отвечать пока нечем, модель подключается на этапе 9.
     if (!noticeShown) {
@@ -188,12 +232,9 @@ function renderRecords() {
   const list = document.getElementById('records');
   list.innerHTML = '';
 
-  const found = DATA.records.filter((r) => {
-    const bySection = activeSection === 'Все' || r.section === activeSection;
-    const byText = !searchText ||
-      (r.title + ' ' + r.body).toLowerCase().includes(searchText);
-    return bySection && byText;
-  });
+  const inSection = (r) => activeSection === 'Все' || r.section === activeSection;
+  const found = (searchText ? MEMORY.search(DATA.records, searchText) : DATA.records)
+    .filter(inSection);
 
   if (!found.length) {
     list.append(el('div', 'empty', 'Ничего не найдено.'));

@@ -96,6 +96,11 @@ function runSelfTest() {
     for (let i = 0; i < screens.length; i++) {
       await mainWindow.webContents.executeJavaScript(
         'document.querySelectorAll(".nav-item")[' + i + '].click()');
+      // На экране разговора показываем карточку памяти — она идёт в снимок.
+      if (screens[i] === 'chat') {
+        await mainWindow.webContents.executeJavaScript(
+          'document.getElementById("memory-all").click()');
+      }
       await wait(250);
       const image = await mainWindow.webContents.capturePage();
       const file = path.join(os.tmpdir(), 'keeper_screen_' + screens[i] + '.png');
@@ -138,6 +143,7 @@ app.whenReady().then(() => {
 
   if (process.argv.includes('--selftest')) runSelfTest();
   if (process.argv.includes('--ui-test')) require('./test').runUiTest({ mainWindow, app, store });
+  if (process.argv.includes('--memory-test')) require('./test').runMemoryTest({ mainWindow, app });
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
