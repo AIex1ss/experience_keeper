@@ -76,7 +76,7 @@ const DEFAULT_DATA = {
     },
     {
       id: 'knowledge-deadline',
-      section: 'Знание',
+      section: 'Знания',
       title: 'Срок уточняется до старта',
       body: 'Беру задачу только после того, как понятен дедлайн и кто принимает результат.',
       date: '12 ноя',
@@ -112,14 +112,15 @@ const DEFAULT_DATA = {
     }
   ],
 
-  // Разделы капсулы: сколько записей и включать ли по умолчанию.
+  // Разделы капсулы: какие есть и включать ли по умолчанию.
+  // Количество не хранится — считается по записям (см. app.js).
   capsule: [
-    { key: 'memory', name: 'Память', count: 8, unit: 'запись', enabled: true },
-    { key: 'knowledge', name: 'Знания', count: 6, unit: 'запись', enabled: true },
-    { key: 'experience', name: 'Опыт', count: 4, unit: 'запись', enabled: true },
-    { key: 'skills', name: 'Навыки', count: 3, unit: 'запись', enabled: true },
-    { key: 'mistakes', name: 'Ошибки', count: 2, unit: 'запись', enabled: false },
-    { key: 'files', name: 'Документы и фото', count: 0, unit: 'файл', enabled: false }
+    { key: 'memory', name: 'Память', unit: 'запись', enabled: true },
+    { key: 'knowledge', name: 'Знания', unit: 'запись', enabled: true },
+    { key: 'experience', name: 'Опыт', unit: 'запись', enabled: true },
+    { key: 'skills', name: 'Навыки', unit: 'запись', enabled: true },
+    { key: 'mistakes', name: 'Ошибки', unit: 'запись', enabled: false },
+    { key: 'files', name: 'Документы и фото', unit: 'файл', enabled: false }
   ],
 
   settings: [

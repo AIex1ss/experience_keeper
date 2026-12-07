@@ -299,8 +299,258 @@ function wireChat() {
 /* ================= знания ================= */
 
 const SECTIONS = ['Все', 'Память', 'Знания', 'Опыт', 'Навык', 'Ошибка'];
+// Разделы, которые можно выбрать у самой записи (без «Все»).
+const RECORD_SECTIONS = SECTIONS.slice(1);
+
 let activeSection = 'Все';
 let searchText = '';
+let editingId = null; // запись, открытая в форме правки
+let adding = false;   // открыта форма новой записи
+
+const MONTHS_SHORT = ['янв', 'фев', 'мар', 'апр', 'май', 'июн',
+  'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
+
+function todayLabel() {
+  const now = new Date();
+  return now.getDate() + ' ' + MONTHS_SHORT[now.getMonth()];
+}
+
+let idSeq = 0;
+
+function makeId() {
+  // Счётчик защищает от двух записей в одну миллисекунду.
+  idSeq += 1;
+  return 'rec-' + Date.now().toString(36) + '-' + idSeq;
+}
+
+// Любое изменение записей: сохранить, обновить счётчики, опыт питомца, капсулу.
+// Опыт и стадия считаются из записей, поэтому после правки или удаления
+// они меняются сами — принудительно пересчитывать не нужно.
+function afterChange(redraw) {
+  saveSoon();
+  renderKnowledgeHead();
+  renderSidebar();
+  renderPet();
+  renderCapsule();
+  if (redraw !== false) renderRecords();
+}
+
+// Форма для правки и для новой записи: одна и та же.
+function recordForm(record, onSave, onCancel) {
+  const form = el('div', 'record-form');
+
+  const title = document.createElement('input');
+  title.className = 'form-input';
+  title.placeholder = 'Заголовок';
+  title.value = record.title;
+
+  const section = document.createElement('select');
+  section.className = 'form-input';
+  // Незнакомый раздел из старого файла показываем как есть, а не подменяем
+  // молча первым пунктом списка.
+  const names = RECORD_SECTIONS.slice();
+  if (record.section && names.indexOf(record.section) === -1) names.push(record.section);
+
+  for (const name of names) {
+    const option = document.createElement('option');
+    option.value = name;
+    option.textContent = name;
+    if (name === record.section) option.selected = true;
+    section.append(option);
+  }
+
+  const body = document.createElement('textarea');
+  body.className = 'form-input form-body';
+  body.placeholder = 'Что запомнить';
+  body.value = record.body;
+
+  const error = el('div', 'form-error', '');
+
+  const actions = el('div', 'form-actions');
+  const save = el('button', 'btn btn-primary btn-small', 'Сохранить');
+  const cancel = el('button', 'btn btn-small', 'Отмена');
+  save.type = 'button';
+  cancel.type = 'button';
+
+  const submit = () => {
+    const newTitle = title.value.trim();
+    const newBody = body.value.trim();
+    // Пустая запись бесполезна: она ничего не помнит и не даёт опыта.
+    if (!newTitle || !newBody) {
+      error.textContent = 'Нужны и заголовок, и текст.';
+      return;
+    }
+    onSave({ title: newTitle, body: newBody, section: section.value });
+  };
+
+  save.addEventListener('click', submit);
+  cancel.addEventListener('click', onCancel);
+  form.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') onCancel();
+    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) submit();
+  });
+
+  actions.append(save, cancel);
+  form.append(title, section, body, error, actions);
+  return form;
+}
+
+// Видна ли запись при текущем поиске и фильтре.
+function recordIsVisible(record) {
+  if (activeSection !== 'Все' && record.section !== activeSection) return false;
+  if (!searchText) return true;
+  return MEMORY.search([record], searchText).length > 0;
+}
+
+// После сохранения запись может оказаться за пределами фильтра или поиска.
+// Тогда честно говорим, что она сохранена, а не оставляем человека гадать.
+function noteIfHidden(record) {
+  const note = document.getElementById('records-note');
+  note.textContent = recordIsVisible(record)
+    ? ''
+    : 'Сохранено: «' + record.title + '» — сейчас не видно: мешает поиск или фильтр.';
+}
+
+// Форма живёт отдельно от списка. Поиск и фильтр перерисовывают только
+// карточки, поэтому набранный в форме текст не пропадает.
+function renderEditor() {
+  const box = document.getElementById('record-editor');
+  box.innerHTML = '';
+
+  let record = null;
+  let mode = null;
+
+  if (adding) {
+    mode = 'new';
+    record = {
+      title: '',
+      body: '',
+      section: activeSection === 'Все' ? 'Опыт' : activeSection
+    };
+  } else if (editingId) {
+    record = DATA.records.find((r) => r.id === editingId) || null;
+    mode = record ? 'edit' : null;
+    if (!record) editingId = null; // запись удалили, пока форма была открыта
+  }
+
+  if (!record) {
+    renderRecords(); // форма закрылась — вернуть карточку в список
+    return;
+  }
+
+  const close = () => {
+    adding = false;
+    editingId = null;
+    renderEditor();
+  };
+
+  const onSave = (values) => {
+    if (mode === 'new') {
+      const created = {
+        id: makeId(),
+        section: values.section,
+        title: values.title,
+        body: values.body,
+        date: todayLabel(),
+        source: 'добавлено вручную',
+        shareable: false
+      };
+      DATA.records.unshift(created);
+      close();
+      afterChange();
+      noteIfHidden(created);
+      return;
+    }
+
+    record.title = values.title;
+    record.body = values.body;
+    record.section = values.section;
+    close();
+    afterChange();
+    noteIfHidden(record);
+  };
+
+  const card = el('div', 'record editing');
+  card.append(recordForm(record, onSave, close));
+  box.append(card);
+  renderRecords(); // открытая в форме запись из списка убирается
+
+  // Курсор в заголовок — только при открытии формы, а не при каждой отрисовке.
+  const firstInput = card.querySelector('input');
+  if (firstInput) firstInput.focus();
+}
+
+// Одна запись в обычном виде: заголовок, текст, дата, «делиться», правка, удаление.
+function recordCard(r) {
+  const rec = el('div', 'record');
+
+  const top = el('div', 'record-top');
+  const tag = el('span', 'tag', r.section);
+  if (r.section === 'Ошибка') tag.classList.add('tag-amber');
+  top.append(el('span', 'record-title', r.title), tag);
+
+  const foot = el('div', 'record-foot');
+  foot.append(el('span', '', r.date + ' · ' + r.source));
+
+  const actions = el('div', 'record-actions');
+
+  const label = el('label', 'share');
+  const box = document.createElement('input');
+  box.type = 'checkbox';
+  box.checked = r.shareable;
+  box.addEventListener('change', () => {
+    r.shareable = box.checked;
+    afterChange(false); // список не перерисовываем: галочку только что нажали
+  });
+  label.append(box, document.createTextNode(' делиться'));
+
+  const edit = el('button', 'link-btn', 'Изменить');
+  edit.type = 'button';
+  edit.addEventListener('click', () => {
+    editingId = r.id;
+    adding = false;
+    renderEditor();
+  });
+
+  // Удаление в два клика: первый спрашивает, второй удаляет.
+  // Через четыре секунды кнопка возвращается в исходное состояние.
+  const remove = el('button', 'link-btn link-danger', 'Удалить');
+  remove.type = 'button';
+  let armed = false;
+  let timer = null;
+
+  const disarm = () => {
+    armed = false;
+    remove.textContent = 'Удалить';
+    remove.classList.remove('armed');
+  };
+
+  remove.addEventListener('click', () => {
+    if (!armed) {
+      armed = true;
+      remove.textContent = 'Точно удалить?';
+      remove.classList.add('armed');
+      clearTimeout(timer);
+      timer = setTimeout(disarm, 4000);
+      return;
+    }
+    clearTimeout(timer);
+    const index = DATA.records.indexOf(r);
+    if (index !== -1) DATA.records.splice(index, 1);
+    // Удалили ту самую запись, что открыта в форме, — форму закрываем.
+    if (editingId === r.id) {
+      editingId = null;
+      renderEditor();
+    }
+    afterChange();
+  });
+
+  actions.append(label, edit, remove);
+  foot.append(actions);
+
+  rec.append(top, el('div', 'record-body', r.body), foot);
+  return rec;
+}
 
 function renderFilters() {
   const filters = document.getElementById('filters');
@@ -322,41 +572,22 @@ function renderFilters() {
 function renderRecords() {
   const list = document.getElementById('records');
   list.innerHTML = '';
+  // Надпись «сохранено, но не видно» относится к прошлому действию.
+  document.getElementById('records-note').textContent = '';
 
   const inSection = (r) => activeSection === 'Все' || r.section === activeSection;
   const found = (searchText ? MEMORY.search(DATA.records, searchText) : DATA.records)
     .filter(inSection);
 
-  if (!found.length) {
-    list.append(el('div', 'empty', 'Ничего не найдено.'));
-    return;
-  }
+  // Запись, открытая в форме, в списке не показывается: иначе она видна дважды.
+  const cards = found.filter((r) => r.id !== editingId);
+  for (const r of cards) list.append(recordCard(r));
 
-  for (const r of found) {
-    const rec = el('div', 'record');
-
-    const top = el('div', 'record-top');
-    const tag = el('span', 'tag', r.section);
-    if (r.section === 'Ошибка') tag.classList.add('tag-amber');
-    top.append(el('span', 'record-title', r.title), tag);
-
-    const foot = el('div', 'record-foot');
-    foot.append(el('span', '', r.date + ' · ' + r.source));
-
-    const label = el('label', 'share');
-    const box = document.createElement('input');
-    box.type = 'checkbox';
-    box.checked = r.shareable;
-    box.addEventListener('change', () => {
-      r.shareable = box.checked;
-      renderKnowledgeHead();
-      saveSoon();
-    });
-    label.append(box, document.createTextNode(' делиться'));
-
-    foot.append(label);
-    rec.append(top, el('div', 'record-body', r.body), foot);
-    list.append(rec);
+  if (!cards.length && !editingId) {
+    const untouched = !searchText && activeSection === 'Все';
+    list.append(el('div', 'empty', untouched
+      ? 'Записей пока нет. Нажмите «Новая запись».'
+      : 'Ничего не найдено.'));
   }
 }
 
@@ -364,7 +595,7 @@ function renderKnowledgeHead() {
   const shareableCount = DATA.records.filter((r) => r.shareable).length;
   document.getElementById('knowledge-count').textContent =
     countText(DATA.records.length, ['запись', 'записи', 'записей']) +
-    ' · ' + shareableCount + ' доступны для капсулы';
+    ' · ' + countText(shareableCount, ['доступна', 'доступны', 'доступно']) + ' для капсулы';
 }
 
 function wireKnowledge() {
@@ -372,16 +603,40 @@ function wireKnowledge() {
     searchText = event.target.value.trim().toLowerCase();
     renderRecords();
   });
+
+  document.getElementById('add-record').addEventListener('click', () => {
+    adding = true;
+    editingId = null;
+    renderEditor();
+  });
 }
 
 /* ================= капсула ================= */
 
+// Какие записи попадают в раздел капсулы. Считаем по факту, а не по числу
+// в файле: удалил запись — счётчик уменьшился.
+const CAPSULE_SECTIONS = {
+  memory: 'Память',
+  knowledge: 'Знания',
+  experience: 'Опыт',
+  skills: 'Навык',
+  mistakes: 'Ошибка'
+};
+
+function capsuleCount(section) {
+  const name = CAPSULE_SECTIONS[section.key];
+  if (!name) return 0;
+  return DATA.records.filter((r) => r.section === name).length;
+}
+
 function updateCapsuleSummary() {
   let chosen = 0;
+  let total = 0;
   for (const section of DATA.capsule) {
-    if (section.enabled) chosen += section.count;
+    const count = capsuleCount(section);
+    total += count;
+    if (section.enabled) chosen += count;
   }
-  const total = DATA.capsule.reduce((sum, s) => sum + s.count, 0);
 
   document.getElementById('capsule-summary').innerHTML =
     'В капсулу войдёт <b>' + chosen + '</b> из ' + total +
@@ -399,7 +654,7 @@ function renderCapsule() {
     const forms = section.unit === 'файл'
       ? ['файл', 'файла', 'файлов']
       : ['запись', 'записи', 'записей'];
-    name.append(el('span', 'cap-count', countText(section.count, forms)));
+    name.append(el('span', 'cap-count', countText(capsuleCount(section), forms)));
 
     const label = el('label', 'switch');
     const box = document.createElement('input');
@@ -465,6 +720,16 @@ async function boot() {
       // Файл, сохранённый до появления коллекции, не знает про DATA.pets.
       if (!DATA.pets) DATA.pets = DEFAULT_DATA.pets;
       if (!DATA.pet) DATA.pet = DEFAULT_DATA.pet;
+      // Раньше раздел назывался «Знание» — фильтр «Знания» его не находил.
+      let migrated = false;
+      for (const r of DATA.records) {
+        if (r.section === 'Знание') {
+          r.section = 'Знания';
+          migrated = true;
+        }
+      }
+      // Исправление сразу пишем на диск: иначе файл живёт в смешанном виде.
+      if (migrated) saveSoon();
     } else {
       // Первый запуск: сохраняем образец, чтобы файл данных появился сразу.
       await window.keeper.save(DATA);

@@ -96,12 +96,17 @@
   <section class="screen" id="screen-knowledge">
     <div class="screen-head">
       <h1>Знания</h1>
-      <span class="hint" id="knowledge-count"></span>
+      <div class="head-actions">
+        <span class="hint" id="knowledge-count"></span>
+        <button class="btn btn-small" id="add-record">Новая запись</button>
+      </div>
     </div>
 
     <div class="card card-fill">
       <input class="search" id="search" placeholder="Поиск по записям…">
       <div class="filters" id="filters"></div>
+      <div id="record-editor"></div>
+      <div class="records-note" id="records-note"></div>
       <div class="records" id="records"></div>
     </div>
   </section>

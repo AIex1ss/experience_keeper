@@ -170,13 +170,41 @@ h1{font-size:23px;margin:0;font-weight:600}
   background:var(--green-soft);color:var(--green);white-space:nowrap;
 }
 .tag-amber{background:var(--amber-soft);color:var(--amber)}
+.record-title,.record-body{overflow-wrap:anywhere}
 .record-body{font-size:14px;color:var(--muted)}
 .record-foot{
-  display:flex;align-items:center;justify-content:space-between;
+  display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
   font-size:12.5px;color:var(--muted);
 }
 .share{display:flex;align-items:center;gap:6px;cursor:pointer}
 .share input{accent-color:var(--green)}
+.record-actions{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.link-btn{
+  border:0;background:none;padding:0;font:inherit;font-size:12.5px;
+  color:var(--green);cursor:pointer;
+}
+.link-btn:hover{text-decoration:underline}
+.link-danger{color:var(--danger)}
+.link-danger.armed{font-weight:600}
+
+/* «Сохранено, но сейчас не видно» */
+.records-note{
+  font-size:12.5px;color:var(--amber);background:var(--amber-soft);
+  border-radius:8px;padding:8px 12px;margin-bottom:10px;
+}
+.records-note:empty{display:none}
+
+/* форма правки и новой записи */
+.record.editing{border-color:#BFDCCB;background:#FBFDFB}
+.record-form{display:grid;gap:9px}
+.form-input{
+  width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:9px;
+  font:inherit;font-size:14px;background:#FDFCF9;color:var(--ink);
+}
+.form-body{min-height:76px;resize:vertical}
+.form-actions{display:flex;gap:8px}
+.form-error{color:var(--danger);font-size:12.5px}
+.form-error:empty{display:none}
 .empty{color:var(--muted);font-size:14px;text-align:center;padding:30px 0}
 
 /* ---------- капсула и настройки ---------- */

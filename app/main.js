@@ -145,6 +145,7 @@ app.whenReady().then(() => {
   if (process.argv.includes('--ui-test')) require('./test').runUiTest({ mainWindow, app, store });
   if (process.argv.includes('--memory-test')) require('./test').runMemoryTest({ mainWindow, app });
   if (process.argv.includes('--progress-test')) require('./test').runProgressTest({ mainWindow, app });
+  if (process.argv.includes('--knowledge-test')) require('./test').runKnowledgeTest({ mainWindow, app, store });
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
