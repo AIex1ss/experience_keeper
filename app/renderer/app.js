@@ -592,7 +592,7 @@ function renderRecords() {
 }
 
 function renderKnowledgeHead() {
-  const shareableCount = DATA.records.filter((r) => r.shareable).length;
+  const shareableCount = DATA.records.filter((r) => r.shareable === true).length;
   document.getElementById('knowledge-count').textContent =
     countText(DATA.records.length, ['запись', 'записи', 'записей']) +
     ' · ' + countText(shareableCount, ['доступна', 'доступны', 'доступно']) + ' для капсулы';
@@ -613,34 +613,42 @@ function wireKnowledge() {
 
 /* ================= капсула ================= */
 
-// Какие записи попадают в раздел капсулы. Считаем по факту, а не по числу
-// в файле: удалил запись — счётчик уменьшился.
-const CAPSULE_SECTIONS = {
-  memory: 'Память',
-  knowledge: 'Знания',
-  experience: 'Опыт',
-  skills: 'Навык',
-  mistakes: 'Ошибка'
-};
-
+// В капсулу идёт только отмеченное «делиться» и только из включённых разделов.
+// Считаем по факту: удалил запись или снял галочку — счётчик уменьшился.
 function capsuleCount(section) {
-  const name = CAPSULE_SECTIONS[section.key];
-  if (!name) return 0;
-  return DATA.records.filter((r) => r.section === name).length;
+  if (!section.section) return 0;
+  return DATA.records.filter(
+    (r) => r.section === section.section && r.shareable === true
+  ).length;
+}
+
+function capsuleChosen() {
+  let chosen = 0;
+  for (const section of DATA.capsule) {
+    if (section.enabled) chosen += capsuleCount(section);
+  }
+  return chosen;
 }
 
 function updateCapsuleSummary() {
-  let chosen = 0;
-  let total = 0;
-  for (const section of DATA.capsule) {
-    const count = capsuleCount(section);
-    total += count;
-    if (section.enabled) chosen += count;
+  const chosen = capsuleChosen();
+  const total = DATA.records.filter((r) => r.shareable === true).length;
+  const summary = document.getElementById('capsule-summary');
+  const save = document.getElementById('capsule-save');
+
+  if (chosen === 0) {
+    summary.innerHTML = total === 0
+      ? 'Пока нечего выгружать: ни одна запись не отмечена «делиться».'
+      : 'Отмеченные записи есть, но их разделы выключены.';
+    save.disabled = true;
+    return;
   }
 
-  document.getElementById('capsule-summary').innerHTML =
-    'В капсулу войдёт <b>' + chosen + '</b> из ' + total +
+  summary.innerHTML =
+    'В капсулу войдёт <b>' + chosen + '</b> из ' +
+    countText(total, ['отмеченной', 'отмеченных', 'отмеченных']) +
     '. Выжимка <b>digest.md</b> собирается всегда.';
+  save.disabled = false;
 }
 
 function renderCapsule() {
@@ -672,6 +680,44 @@ function renderCapsule() {
   }
 
   updateCapsuleSummary();
+}
+
+// Кнопка «Скачать капсулу»: собрать архив и попросить место для сохранения.
+// Сборка — в главном процессе (capsule.js), окно только отдаёт данные.
+function wireCapsule() {
+  const button = document.getElementById('capsule-save');
+  const result = document.getElementById('capsule-result');
+  const label = button.textContent;
+
+  button.addEventListener('click', async () => {
+    if (button.disabled) return;
+
+    if (!window.keeper) {
+      result.textContent = 'Экспорт работает только в приложении.';
+      return;
+    }
+
+    button.disabled = true;
+    button.textContent = 'Собираю…';
+    result.textContent = '';
+
+    try {
+      const answer = await window.keeper.exportCapsule(DATA);
+      if (answer.canceled) {
+        result.textContent = 'Сохранение отменено.';
+      } else if (answer.saved) {
+        result.textContent = 'Сохранено: ' + answer.path +
+          ' · записей: ' + answer.records;
+      } else {
+        result.textContent = 'Не получилось: ' + (answer.error || 'неизвестная ошибка');
+      }
+    } catch (err) {
+      result.textContent = 'Не получилось: ' + (err && err.message ? err.message : err);
+    }
+
+    button.textContent = label;
+    updateCapsuleSummary(); // вернёт кнопку в нужное состояние
+  });
 }
 
 /* ================= настройки ================= */
@@ -730,6 +776,25 @@ async function boot() {
       }
       // Исправление сразу пишем на диск: иначе файл живёт в смешанном виде.
       if (migrated) saveSoon();
+
+      // Старые файлы не знают, какой раздел записей берёт каждый раздел
+      // капсулы, — дописываем по ключу.
+      const capsuleSections = {
+        memory: 'Память',
+        knowledge: 'Знания',
+        experience: 'Опыт',
+        skills: 'Навык',
+        mistakes: 'Ошибка',
+        files: null
+      };
+      let sectionsMigrated = false;
+      for (const section of DATA.capsule) {
+        if (!('section' in section)) {
+          section.section = capsuleSections[section.key] || null;
+          sectionsMigrated = true;
+        }
+      }
+      if (sectionsMigrated) saveSoon();
     } else {
       // Первый запуск: сохраняем образец, чтобы файл данных появился сразу.
       await window.keeper.save(DATA);
@@ -739,6 +804,7 @@ async function boot() {
   wireNav();
   wireChat();
   wireKnowledge();
+  wireCapsule();
   renderAll();
 }
 

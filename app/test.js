@@ -191,11 +191,7 @@ async function runKnowledgeTest({ mainWindow, app, store }) {
       };
 
       // Счётчики разделов капсулы в том же виде, как их считает приложение.
-      const caps = () => DATA.capsule.map((s) => {
-        const name = CAPSULE_SECTIONS[s.key];
-        const n = name ? DATA.records.filter((r) => r.section === name).length : 0;
-        return s.name + '=' + n;
-      }).join(' ');
+      const caps = () => DATA.capsule.map((s) => s.name + '=' + capsuleCount(s)).join(' ');
 
       document.querySelector('[data-screen="knowledge"]').click();
 
@@ -279,10 +275,17 @@ async function runKnowledgeTest({ mainWindow, app, store }) {
       await wait(200);
       out.recordsAfterAdd = DATA.records.length;
       out.xpAfterAdd = PROGRESS.totalXp(DATA.records);
-      out.capsuleAfterAdd = caps();
       check('запись добавлена', out.recordsAfterAdd === out.recordsBefore + 1);
       check('новая запись сверху',
         document.querySelector('#records .record-title').textContent === 'TEST-NEW');
+
+      // Отмечаем новую запись «делиться» — иначе в капсулу она не попадёт
+      // и пересчёт счётчиков не проверить.
+      document.querySelector('#records .share input').click();
+      await wait(150);
+      out.capsuleAfterAdd = caps();
+      check('новая запись в капсуле', out.capsuleAfterAdd !== out.capsuleBefore,
+        out.capsuleBefore + ' -> ' + out.capsuleAfterAdd);
 
       // 4. Пустая запись не сохраняется.
       document.getElementById('add-record').click();
@@ -367,4 +370,199 @@ async function runKnowledgeTest({ mainWindow, app, store }) {
   }
 }
 
-module.exports = { runUiTest, runMemoryTest, runProgressTest, runKnowledgeTest };
+// Проверка капсулы: сборка архива, состав, обратное чтение, пустой случай.
+// Запуск: electron . --capsule-test
+async function runCapsuleTest({ mainWindow, app, store }) {
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const fs = require('fs');
+  const os = require('os');
+  const path = require('path');
+  const JSZip = require('jszip');
+  const { buildCapsule } = require('./capsule');
+
+  const checks = [];
+  const check = (name, ok, extra) => checks.push({ name: name, ok: !!ok, extra: extra });
+
+  try {
+    await wait(2500);
+
+    // Что видит человек на экране капсулы.
+    const ui = await mainWindow.webContents.executeJavaScript(`(() => {
+      document.querySelector('[data-screen="capsule"]').click();
+      return {
+        buttonDisabled: document.getElementById('capsule-save').disabled,
+        summary: document.getElementById('capsule-summary').textContent,
+        rows: Array.from(document.querySelectorAll('#capsule-rows .cap-row'))
+          .map((row) => row.textContent),
+        hasExport: typeof window.keeper.exportCapsule === 'function'
+      };
+    })()`);
+
+    check('мост экспорта подключён', ui.hasExport);
+    check('в сводке есть число', /\d/.test(ui.summary), ui.summary);
+    check('в сводке нет двойного числа', !/\d+\s+\d+/.test(ui.summary), ui.summary);
+    check('разделов капсулы шесть', ui.rows.length === 6, ui.rows.length);
+
+    // Отмеченных записей может не оказаться (например, после --ui-test).
+    // Для проверки выгрузки отмечаем одну в памяти: на диск это не пишется.
+    const prepared = await mainWindow.webContents.executeJavaScript(`(() => {
+      if (!DATA.records.some((r) => r.shareable) && DATA.records.length) {
+        DATA.records[0].shareable = true;
+        renderCapsule();
+      }
+      return {
+        marked: DATA.records.filter((r) => r.shareable).length,
+        disabled: document.getElementById('capsule-save').disabled
+      };
+    })()`);
+
+    check('есть что выгружать', prepared.marked > 0, prepared.marked);
+    check('кнопка доступна, когда есть записи', prepared.disabled === false);
+
+    // Данные берём с экрана: именно они уходят в экспорт.
+    const data = await mainWindow.webContents.executeJavaScript(
+      `JSON.parse(JSON.stringify(DATA))`);
+    check('данные прочитаны', !!data && Array.isArray(data.records));
+    if (!data) throw new Error('нет данных на экране');
+
+    // Полный путь: нажатие кнопки → сборка → запись → надпись в окне.
+    const file = process.env.KEEPER_CAPSULE_TEST_PATH ||
+      path.join(os.tmpdir(), 'keeper_capsule_test.zip');
+    check('место для проверки задано', !!process.env.KEEPER_CAPSULE_TEST_PATH);
+
+    // Экспорт не должен ничего писать в файл данных.
+    const dataFile = store.file();
+    const look = () => (fs.existsSync(dataFile)
+      ? fs.statSync(dataFile).size + ':' + fs.statSync(dataFile).mtimeMs
+      : 'нет');
+    const dataBefore = look();
+
+    if (fs.existsSync(file)) fs.unlinkSync(file);
+    await mainWindow.webContents.executeJavaScript(
+      `document.getElementById('capsule-save').click()`);
+
+    let resultText = '';
+    for (let i = 0; i < 40 && !resultText; i += 1) {
+      await wait(150);
+      resultText = await mainWindow.webContents.executeJavaScript(
+        `document.getElementById('capsule-result').textContent`);
+    }
+
+    check('файл появился на диске', fs.existsSync(file));
+    check('в окне сказано, что сохранено',
+      resultText.indexOf('Сохранено:') === 0, resultText);
+    check('в надписи путь к файлу', resultText.indexOf(file) !== -1);
+
+    const saveDisabled = await mainWindow.webContents.executeJavaScript(
+      `document.getElementById('capsule-save').disabled`);
+    check('кнопка снова доступна', saveDisabled === false);
+    check('экспорт не тронул файл данных', look() === dataBefore, look());
+
+    mainWindow.show();
+    mainWindow.focus();
+    await wait(600);
+    const shot = await mainWindow.webContents.capturePage();
+    const shotPath = path.join(os.tmpdir(), 'keeper_capsule.png');
+    fs.writeFileSync(shotPath, shot.toPNG());
+
+    // Факт, а не лог: zip начинается с байтов PK.
+    const head = fs.readFileSync(file).subarray(0, 2).toString('latin1');
+    check('это zip по сигнатуре', head === 'PK', head);
+    check('файл не пустой', fs.statSync(file).size > 200, fs.statSync(file).size);
+
+    const reopened = await JSZip.loadAsync(fs.readFileSync(file));
+    const names = Object.keys(reopened.files);
+    check('есть manifest.json', names.indexOf('manifest.json') !== -1);
+    check('есть digest.md', names.indexOf('digest.md') !== -1);
+
+    const manifest = JSON.parse(await reopened.file('manifest.json').async('string'));
+    const digest = await reopened.file('digest.md').async('string');
+
+    const enabled = data.capsule.filter((s) => s.enabled && s.section);
+    const expected = data.records.filter((r) => {
+      if (r.shareable !== true) return false;
+      return enabled.some((s) => s.section === r.section);
+    });
+
+    check('счётчик совпадает с отмеченными',
+      manifest.totalRecords === expected.length,
+      manifest.totalRecords + ' / ' + expected.length);
+    check('формат в паспорте', manifest.format === 'experience-keeper-capsule');
+    check('права отмечены',
+      !!manifest.rights && manifest.rights.shareableOnly === true);
+
+    let lines = 0;
+    let allShareable = true;
+    const titles = [];
+
+    for (const section of manifest.sections) {
+      if (!section.records) continue;
+      const text = await reopened.file(section.file).async('string');
+      for (const line of text.trim().split('\n')) {
+        const record = JSON.parse(line);
+        lines += 1;
+        if (record.shareable !== true) allShareable = false;
+        titles.push(record.title);
+      }
+    }
+
+    check('в jsonl только отмеченные', allShareable);
+    check('строк столько же, сколько в паспорте',
+      lines === manifest.totalRecords, lines + ' / ' + manifest.totalRecords);
+
+    const missing = titles.filter((title) => digest.indexOf(title) === -1);
+    check('в выжимке все заголовки', missing.length === 0, missing.join(', '));
+
+    // Запись без галочки не должна всплыть в выжимке.
+    const hidden = data.records.filter(
+      (r) => r.shareable !== true && titles.indexOf(r.title) === -1);
+    const leakedTitles = hidden.filter((r) => digest.indexOf(r.title) !== -1);
+    check('неотмеченные не попали в выжимку',
+      leakedTitles.length === 0, leakedTitles.map((r) => r.title).join(', '));
+
+    const excluded = data.capsule.filter((s) => !s.enabled && s.section);
+    const leaked = excluded.filter((s) => names.indexOf(s.key + '.jsonl') !== -1);
+    check('выключенные разделы не попали',
+      leaked.length === 0, leaked.map((s) => s.name).join(', '));
+
+    // Пустой случай: ни одной отмеченной записи.
+    const noneShared = JSON.parse(JSON.stringify(data));
+    for (const record of noneShared.records) record.shareable = false;
+
+    const empty = await buildCapsule(noneShared);
+    const emptyZip = await JSZip.loadAsync(empty.buffer);
+    const emptyNames = Object.keys(emptyZip.files).sort();
+    const emptyDigest = await emptyZip.file('digest.md').async('string');
+
+    check('пустая капсула собирается', empty.manifest.totalRecords === 0);
+    check('в пустой только паспорт и выжимка',
+      emptyNames.join(',') === 'digest.md,manifest.json', emptyNames.join(','));
+    check('в пустой выжимке сказано, что пусто',
+      emptyDigest.indexOf('нет записей') !== -1);
+
+    // Файл, сохранённый до появления поля section: разделы не должны выпасть.
+    const legacy = JSON.parse(JSON.stringify(data));
+    for (const section of legacy.capsule) delete section.section;
+    const legacyBuilt = await buildCapsule(legacy);
+    check('старый формат данных собирается',
+      legacyBuilt.manifest.totalRecords === expected.length,
+      legacyBuilt.manifest.totalRecords + ' / ' + expected.length);
+
+    console.log('CAPSULE: ' + JSON.stringify({
+      file: file,
+      size: fs.statSync(file).size,
+      shot: shotPath,
+      totalRecords: manifest.totalRecords,
+      files: names,
+      checks: checks,
+      failed: checks.filter((c) => !c.ok).map((c) => c.name)
+    }));
+  } catch (err) {
+    console.log('CAPSULE: FAILED ' + (err && err.message ? err.message : err) +
+      ' checks=' + JSON.stringify(checks));
+  } finally {
+    app.quit();
+  }
+}
+
+module.exports = { runUiTest, runMemoryTest, runProgressTest, runKnowledgeTest, runCapsuleTest };

@@ -112,15 +112,15 @@ const DEFAULT_DATA = {
     }
   ],
 
-  // Разделы капсулы: какие есть и включать ли по умолчанию.
-  // Количество не хранится — считается по записям (см. app.js).
+  // Разделы капсулы: какие есть, какой раздел записей они берут и включать
+  // ли по умолчанию. Количество не хранится — считается по записям.
   capsule: [
-    { key: 'memory', name: 'Память', unit: 'запись', enabled: true },
-    { key: 'knowledge', name: 'Знания', unit: 'запись', enabled: true },
-    { key: 'experience', name: 'Опыт', unit: 'запись', enabled: true },
-    { key: 'skills', name: 'Навыки', unit: 'запись', enabled: true },
-    { key: 'mistakes', name: 'Ошибки', unit: 'запись', enabled: false },
-    { key: 'files', name: 'Документы и фото', unit: 'файл', enabled: false }
+    { key: 'memory', name: 'Память', section: 'Память', unit: 'запись', enabled: true },
+    { key: 'knowledge', name: 'Знания', section: 'Знания', unit: 'запись', enabled: true },
+    { key: 'experience', name: 'Опыт', section: 'Опыт', unit: 'запись', enabled: true },
+    { key: 'skills', name: 'Навыки', section: 'Навык', unit: 'запись', enabled: true },
+    { key: 'mistakes', name: 'Ошибки', section: 'Ошибка', unit: 'запись', enabled: false },
+    { key: 'files', name: 'Документы и фото', section: null, unit: 'файл', enabled: false }
   ],
 
   settings: [
