@@ -283,7 +283,12 @@ function startDrag() {
   setSitting(false);
   clearTimeout(sitTimer);
   petEl.classList.add('is-dragging');
+  // Сначала сообщаем главному процессу, что тащим: иначе petPointer(false)
+  // из closeBubble выключит приём мыши посреди перетаскивания.
   if (window.keeper) window.keeper.petDragStart();
+  // Взяли питомца на руки — пузырь закрываем: он привязан к месту питомца,
+  // а таскают его обычно в другое.
+  if (bubbleOpen) closeBubble();
 }
 
 function endPress() {
@@ -354,9 +359,13 @@ petEl.addEventListener('lostpointercapture', (event) => {
 });
 
 // Клик мимо пузыря закрывает его: окно в этот момент принимает мышь целиком.
+// Клик по самому питомцу закрывает пузырь в обработчике click: если закрыть
+// его здесь, на mousedown, то следующий click по питомцу откроет пузырь заново.
 document.addEventListener('mousedown', (event) => {
   if (TEST_MOUSE && event.isTrusted) return;
-  if (bubbleOpen && !event.target.closest('.bubble')) closeBubble();
+  if (!bubbleOpen) return;
+  if (event.target.closest('.pet')) return;
+  closeBubble();
 });
 
 document.addEventListener('keydown', (event) => {

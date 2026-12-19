@@ -961,6 +961,27 @@ async function runPetTest({ app, store, getMain, getPet, petState }) {
       'top=' + bubble.top + ' bottom=' + bubble.bottom + ' h=' + bubble.h);
     check('крестик доступен для клика', bubble.closeHit);
 
+    // Повторный клик по питомцу закрывает пузырь, а не закрывает и тут же
+    // открывает заново: mousedown по питомцу пузырь не трогает, решает click.
+    const toggleClose = await pet.webContents.executeJavaScript(`(() => {
+      const body = document.getElementById('pet-body');
+      body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+      body.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
+      body.click();
+      return { hidden: document.getElementById('bubble').hidden };
+    })()`);
+    await wait(300);
+    check('повторный клик по питомцу закрывает пузырь',
+      toggleClose.hidden === true && petState.bubble === false, JSON.stringify(toggleClose));
+
+    // Открываем снова для следующих проверок раскладки.
+    await pet.webContents.executeJavaScript(`document.getElementById('pet').click()`);
+    await wait(400);
+    const reopened = await pet.webContents.executeJavaScript(
+      `document.getElementById('bubble').hidden === false`);
+    check('пузырь снова открывается кликом по питомцу',
+      reopened === true && petState.bubble === true);
+
     // Питомец стоит у верхнего края: пузырь должен открыться под ним,
     // а не обрезаться сверху.
     const bubblePet = await pet.webContents.executeJavaScript(`(() => {
@@ -1269,6 +1290,7 @@ async function runPetTest({ app, store, getMain, getPet, petState }) {
       return true;
     })()`);
     await wait(200);
+    check('перед перетаскиванием через середину пузырь открыт', petState.bubble === true);
     const crossStart = await petOnScreen();
     const crossMax = dragWork.height - 150;
     const crossSteps = [200, 350, 500, crossMax, 300, 0];
@@ -1309,6 +1331,11 @@ async function runPetTest({ app, store, getMain, getPet, petState }) {
     const crossEnd = await petOnScreen();
     await mouseAway();
     await wait(150);
+    const crossBubbleHidden = await pet.webContents.executeJavaScript(
+      `document.getElementById('bubble').hidden`);
+    check('перетаскивание с открытым пузырём закрывает пузырь',
+      petState.bubble === false && crossBubbleHidden === true,
+      'bubble=' + petState.bubble + ' hidden=' + crossBubbleHidden);
     check('через середину экрана окно ни разу не сдвинулось по вертикали',
       crossLog.every((row) => row.windowY === dragWork.y),
       JSON.stringify(crossLog.map((row) => row.windowY)) + ' стол=' + dragWork.y);
@@ -1322,6 +1349,14 @@ async function runPetTest({ app, store, getMain, getPet, petState }) {
       JSON.stringify(crossStart) + ' -> ' + JSON.stringify(crossEnd));
 
     // Настройка «Питомец ходит по рабочему столу» выключает ходьбу.
+    // Перед этим — крестик: открываем пузырь заново, его закрыло перетаскивание.
+    // Первый клик после перетаскивания проглатывается (это отпущенная мышь),
+    // поэтому кликаем дважды, как пришлось бы человеку.
+    await pet.webContents.executeJavaScript(`document.getElementById('pet').click()`);
+    await wait(100);
+    await pet.webContents.executeJavaScript(`document.getElementById('pet').click()`);
+    await wait(400);
+    check('пузырь снова открыт перед проверкой крестика', petState.bubble === true);
     await pet.webContents.executeJavaScript(
       `document.getElementById('bubble-close').click()`);
     await wait(300);
