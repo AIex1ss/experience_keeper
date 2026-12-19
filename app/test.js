@@ -682,11 +682,16 @@ async function runPetTest({ app, store, getMain, getPet, petState }) {
     check('под курсором питомец стоит',
       (await petOnScreen()).left === frozenX, frozenX + ' -> ' + (await petOnScreen()).left);
 
-    // Посадка: шесть секунд без движения.
-    await wait(6600);
-    const sitting = await pet.webContents.executeJavaScript(
-      `document.getElementById('pet').classList.contains('is-sitting')`);
-    check('после простоя садится', sitting);
+    // Посадка: шесть секунд без движения. Ждём класс, а не ровно 6.6 с:
+    // под нагрузкой таймер окна может сработать позже.
+    const sitStart = Date.now();
+    let sitting = false;
+    while (!sitting && Date.now() - sitStart < 10000) {
+      await wait(200);
+      sitting = await pet.webContents.executeJavaScript(
+        `document.getElementById('pet').classList.contains('is-sitting')`);
+    }
+    check('после простоя садится', sitting, 'через ' + (Date.now() - sitStart) + ' мс');
 
     // Снимок посадки — чтобы посмотреть глазами, а не по классу.
     pet.show();
@@ -739,8 +744,7 @@ async function runPetTest({ app, store, getMain, getPet, petState }) {
     const dragWork = workArea;
     const clampX = (v) => Math.min(Math.max(v, dragWork.x),
       dragWork.x + dragWork.width - 420);
-    const clampY = (v) => Math.min(Math.max(v, dragWork.y),
-      dragWork.y + dragWork.height - 500);
+    const windowHeight = Math.max(500, dragWork.height);
 
     const dragBefore = pet.getBounds();
     const petBefore = await petOnScreen();
@@ -781,12 +785,14 @@ async function runPetTest({ app, store, getMain, getPet, petState }) {
     check('окно едет за курсором по горизонтали',
       winDx >= 96 && winDx <= 120,
       dragBefore.x + ' -> ' + dragMid.x + ' (сдвиг окна ' + winDx + ')');
-    check('окно едет за курсором по вертикали',
-      dragMid.y === clampY(dragBefore.y - 90),
-      dragBefore.y + ' -> ' + dragMid.y + ' (ждали ' + clampY(dragBefore.y - 90) + ')');
+    // Окно — колонна на всю высоту: по вертикали оно стоит на месте, питомец
+    // едет внутри него. Поэтому скачка раскладки на середине экрана нет.
+    check('окно по вертикали стоит на месте при перетаскивании',
+      dragMid.y === dragWork.y && dragBefore.y === dragWork.y,
+      dragBefore.y + ' -> ' + dragMid.y + ' (рабочий стол ' + dragWork.y + ')');
     check('при перетаскивании окно того же размера',
-      Math.abs(dragMid.width - 420) <= 1 && Math.abs(dragMid.height - 500) <= 1,
-      dragMid.width + 'x' + dragMid.height);
+      Math.abs(dragMid.width - 420) <= 1 && Math.abs(dragMid.height - windowHeight) <= 1,
+      dragMid.width + 'x' + dragMid.height + ' (ждали 420x' + windowHeight + ')');
 
     // Главное: едет сам питомец, а не только окно.
     const petMid = await petOnScreen();
@@ -856,7 +862,7 @@ async function runPetTest({ app, store, getMain, getPet, petState }) {
     const petBR = await petOnScreen();
     check('окно не уезжает за правый нижний край',
       edgeBR.x === dragWork.x + dragWork.width - 420 &&
-      edgeBR.y === dragWork.y + dragWork.height - 500,
+      edgeBR.y === dragWork.y,
       JSON.stringify(edgeBR));
     check('питомца можно дотащить до правого края',
       Math.abs(petBR.right - (dragWork.x + dragWork.width)) <= 1, JSON.stringify(petBR));
@@ -917,7 +923,7 @@ async function runPetTest({ app, store, getMain, getPet, petState }) {
       dragWalkPet.top + ' / ' + dragWalkStart.top);
     const dragWalk = pet.getBounds();
     check('окно не выросло после перетаскивания',
-      Math.abs(dragWalk.width - 420) <= 1 && Math.abs(dragWalk.height - 500) <= 1,
+      Math.abs(dragWalk.width - 420) <= 1 && Math.abs(dragWalk.height - windowHeight) <= 1,
       dragWalk.width + 'x' + dragWalk.height);
 
     // Клик по питомцу открывает пузырь.
@@ -972,11 +978,12 @@ async function runPetTest({ app, store, getMain, getPet, petState }) {
       bubblePet.bubbleLeft >= 0 && bubblePet.bubbleRight <= bubblePet.w,
       JSON.stringify(bubblePet));
 
-    // Если пузырь встаёт сверху (это бывает ближе к середине невысокого
-    // экрана), над питомцем ровно 20 px: пузырь — ребёнок питомца, и его
-    // низ отсчитывается от питомца, а не от низа окна.
+    // Когда питомец в нижней части экрана, пузырь встаёт сверху, и над
+    // питомцем ровно 20 px: пузырь — ребёнок питомца, его низ отсчитывается
+    // от питомца, а не от низа окна.
+    const lowerTop = windowHeight - 260;
     const gapBubble = await pet.webContents.executeJavaScript(`(() => {
-      window.applyLayout({ left: 246, top: 250 });
+      window.applyLayout({ left: 246, top: ${lowerTop} });
       const b = document.getElementById('bubble').getBoundingClientRect();
       const p = document.getElementById('pet').getBoundingClientRect();
       return {
@@ -1245,6 +1252,74 @@ async function runPetTest({ app, store, getMain, getPet, petState }) {
     const formClosed = await main.webContents.executeJavaScript(
       `document.querySelectorAll('#record-editor .record-form').length === 0`);
     check('форма правки закрылась', formClosed);
+
+    // Регресс: перетаскивание через середину экрана по высоте. Раньше на
+    // середине окно скачком переставлялось на 316 px, и питомец на мгновение
+    // оказывался в двух местах. Теперь окно-колонна по вертикали не двигается
+    // вовсе: питомец едет внутри него, а окно и питомец не переставляются
+    // одновременно — двойнику взяться неоткуда.
+    // Навести мышь на питомца, чтобы он остановился и не убежал между замерами.
+    await pet.webContents.executeJavaScript(`(() => {
+      const box = document.getElementById('pet-body').getBoundingClientRect();
+      document.dispatchEvent(new MouseEvent('mousemove', {
+        clientX: Math.round(box.left + box.width / 2),
+        clientY: Math.round(box.top + box.height / 2),
+        bubbles: true
+      }));
+      return true;
+    })()`);
+    await wait(200);
+    const crossStart = await petOnScreen();
+    const crossMax = dragWork.height - 150;
+    const crossSteps = [200, 350, 500, crossMax, 300, 0];
+    const clampTop = (v) => Math.round(Math.min(Math.max(v, 0), crossMax));
+    const crossLog = [];
+    await pet.webContents.executeJavaScript(`(() => {
+      const body = document.getElementById('pet-body');
+      const pt = window.__dragPoint;
+      const ev = (type, x, y, extra) => new PointerEvent(type, Object.assign({
+        bubbles: true, cancelable: true, pointerId: 9, pointerType: 'mouse',
+        isPrimary: true, button: 0, buttons: 1,
+        clientX: pt.x, clientY: pt.y, screenX: x, screenY: y
+      }, extra || {}));
+      window.__crossEv = ev;
+      body.dispatchEvent(ev('pointerdown', 4000, 4000));
+      return true;
+    })()`);
+    await wait(60);
+    for (const step of crossSteps) {
+      await pet.webContents.executeJavaScript(`(() => {
+        document.getElementById('pet-body').dispatchEvent(
+          window.__crossEv('pointermove', 4000, ${4000 + step}));
+        return true;
+      })()`);
+      await wait(60);
+      crossLog.push({
+        step: step,
+        windowY: pet.getBounds().y,
+        pet: await petOnScreen()
+      });
+    }
+    await pet.webContents.executeJavaScript(`(() => {
+      document.getElementById('pet-body').dispatchEvent(
+        window.__crossEv('pointerup', 4000, ${4000 + crossSteps[crossSteps.length - 1]}, { buttons: 0 }));
+      return true;
+    })()`);
+    await wait(150);
+    const crossEnd = await petOnScreen();
+    await mouseAway();
+    await wait(150);
+    check('через середину экрана окно ни разу не сдвинулось по вертикали',
+      crossLog.every((row) => row.windowY === dragWork.y),
+      JSON.stringify(crossLog.map((row) => row.windowY)) + ' стол=' + dragWork.y);
+    check('через середину экрана питомец шёл ровно за курсором',
+      crossLog.every((row) =>
+        row.pet.top === crossStart.top + clampTop(row.step) &&
+        row.pet.left === crossStart.left),
+      JSON.stringify(crossLog.map((row) => row.pet.top)) + ' старт=' + crossStart.top);
+    check('после перетаскивания через середину питомец на месте',
+      crossEnd.top === crossStart.top && crossEnd.left === crossStart.left,
+      JSON.stringify(crossStart) + ' -> ' + JSON.stringify(crossEnd));
 
     // Настройка «Питомец ходит по рабочему столу» выключает ходьбу.
     await pet.webContents.executeJavaScript(

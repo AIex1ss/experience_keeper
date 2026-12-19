@@ -7,6 +7,10 @@ contextBridge.exposeInMainWorld('keeper', {
   version: '0.7.1',
   stage: 'питомец на столе',
 
+  // Проверка --pet-test шлёт события мыши сама; настоящую мышь окно питомца
+  // в этом режиме не слушает, иначе курсор на рабочем столе сбивает проверку.
+  petTest: process.argv.includes('--pet-test'),
+
   // Прочитать сохранённые данные. null — данных ещё нет, это первый запуск.
   load: () => ipcRenderer.invoke('store:load'),
 

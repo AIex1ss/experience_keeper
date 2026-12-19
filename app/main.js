@@ -48,17 +48,16 @@ function createMainWindow() {
   mainWindow.on('closed', () => { mainWindow = null; });
 }
 
-// Питомец на столе. Окно прозрачное и большое: в нём умещаются и сам питомец,
+// Питомец на столе. Окно прозрачное: в нём умещаются и сам питомец,
 // и пузырь мини-чата рядом с ним (пузырь с текстом и примечанием — до 280 px).
-// Размеры общие для главного процесса и проверок.
+// По высоте окно — колонна на весь рабочий стол. Так по вертикали окно
+// не двигается вовсе: питомец едет внутри него, и окно с питомцем никогда
+// не переставляются одновременно. Иначе на середине экрана раскладка
+// скачком меняла сторону пузыря, и на мгновение было видно двух питомцев.
 const PET_WIDTH = 420;
-const PET_HEIGHT = 500;
-// Сам питомец внутри окна: 150×150. По умолчанию он стоит в правом нижнем
-// углу окна (24 px справа, 12 px снизу), но у краёв экрана окно упирается,
-// а питомец продолжает ехать внутри него — иначе до края не достать.
+const PET_HEIGHT = 500; // меньше этого окно не делаем: питомец + пузырь
 const PET_SIZE = 150;
 const PET_OFFSET_X = PET_WIDTH - 24 - PET_SIZE; // 246
-const PET_BUBBLE_GAP = 20;                      // зазор между питомцем и пузырём
 
 // Ходьба: шаг раз в 40 мс по 2 пикселя. Пауза между переходами — 9–16 секунд.
 const PET_STEP_MS = 40;
@@ -66,11 +65,17 @@ const PET_STEP_PX = 2;
 const PET_PAUSE_MIN = 9000;
 const PET_PAUSE_MAX = 16000;
 
+// Перетаскивание: окно двигаем не чаще раза в кадр. Быстрая мышь присылает
+// сотни событий в секунду, и setBounds на каждое — лишняя работа и дрожание.
+const DRAG_STEP_MS = 16;
+
 const petState = {
   hover: false,   // курсор над питомцем
   bubble: false,  // открыт пузырь чата
   dragging: false, // питомца тащат мышью
   dragStart: null, // положение питомца в начале перетаскивания
+  dragTarget: null, // последняя точка курсора, ждущая кадра
+  dragTimer: null,
   moving: false,  // идёт переход
   walking: true,  // разрешена ли ходьба настройкой
   dir: -1,
@@ -84,8 +89,13 @@ const petState = {
   petX: 0,
   petY: 0,
   offsetX: PET_OFFSET_X,
-  offsetY: PET_HEIGHT - 12 - PET_SIZE
+  offsetY: 0
 };
+
+// Высота окна: рабочий стол целиком, но не меньше 500 px.
+function petWindowHeight() {
+  return Math.max(PET_HEIGHT, area().height);
+}
 
 // Ограничить число отрезком [min, max].
 function clampValue(value, min, max) {
@@ -93,13 +103,12 @@ function clampValue(value, min, max) {
 }
 
 // Куда поставить окно и питомца внутри него, чтобы питомец оказался в точке
-// (px, py), а пузырь чата получил как можно больше места с одной стороны.
-// Окно всегда остаётся целиком на рабочем столе: у края экрана питомец
-// сдвигается внутри окна, а не упирается вместе с ним.
+// (px, py). Окно — колонна на всю высоту рабочего стола: по вертикали оно
+// стоит на месте, питомец едет внутри него. По горизонтали окно едет за
+// питомцем, а у края экрана упирается — тогда питомец сдвигается внутри окна.
 function petLayout(px, py) {
   const desktop = area();
   const maxWX = Math.max(desktop.x, desktop.x + desktop.width - PET_WIDTH);
-  const maxWY = Math.max(desktop.y, desktop.y + desktop.height - PET_HEIGHT);
 
   const petX = Math.round(clampValue(px, desktop.x, desktop.x + desktop.width - PET_SIZE));
   const petY = Math.round(clampValue(py, desktop.y, desktop.y + desktop.height - PET_SIZE));
@@ -107,25 +116,14 @@ function petLayout(px, py) {
   const wx = clampValue(petX - PET_OFFSET_X, desktop.x, maxWX);
   const left = petX - wx;
 
-  // Вертикаль: пузырь может быть сверху или снизу. Выбираем положение окна,
-  // при котором с одной стороны остаётся больше места (обычно ~320 px).
-  let best = null;
-  const consider = (candidate) => {
-    const wy = clampValue(candidate, desktop.y, maxWY);
-    const top = petY - wy;
-    if (top < 0 || top > PET_HEIGHT - PET_SIZE) return;
-    const above = top - PET_BUBBLE_GAP;
-    const below = PET_HEIGHT - top - PET_SIZE - PET_BUBBLE_GAP;
-    const space = Math.max(above, below);
-    // При равенстве остаётся первый вариант — пузырь сверху, как раньше.
-    if (!best || space > best.space) best = { wy: wy, top: top, space: space };
+  return {
+    petX: petX,
+    petY: petY,
+    wx: Math.round(wx),
+    wy: desktop.y,
+    left: left,
+    top: petY - desktop.y
   };
-  consider(petY - (PET_HEIGHT - PET_SIZE)); // питомец внизу окна — пузырь сверху
-  consider(petY);                           // питомец вверху окна — пузырь снизу
-  consider(desktop.y);
-  consider(maxWY);
-
-  return { petX: petX, petY: petY, wx: Math.round(wx), wy: Math.round(best.wy), left: left, top: best.top };
 }
 
 // Поставить питомца в точку экрана и переставить окно. Если питомец внутри
@@ -137,16 +135,17 @@ function movePet(px, py) {
   petState.petX = layout.petX;
   petState.petY = layout.petY;
 
+  const windowHeight = petWindowHeight();
   const bounds = petWindow.getBounds();
   if (bounds.x !== layout.wx || bounds.y !== layout.wy ||
-      bounds.width !== PET_WIDTH || bounds.height !== PET_HEIGHT) {
-    // setBounds с явными шириной и высотой: setPosition на дробном масштабе
-    // Windows (125%) копит округление и раздувает окно.
+      bounds.width !== PET_WIDTH || bounds.height !== windowHeight) {
+    // setBounds с явными шириной и высотой: без них на дробном масштабе
+    // Windows (125%) окно копит округление и раздувается (424 → 456 → 490).
     petWindow.setBounds({
       x: layout.wx,
       y: layout.wy,
       width: PET_WIDTH,
-      height: PET_HEIGHT
+      height: windowHeight
     }, false);
   }
 
@@ -209,6 +208,7 @@ function mergeMessages(incoming, disk) {
 // Прозрачный слой с питомцем: без рамки, поверх всех окон, не в панели задач.
 function createPetWindow() {
   const desktop = area();
+  const windowHeight = petWindowHeight();
   // Стартовое место — правый нижний угол, как раньше: питомец в 24 px от
   // правого края и в 12 px от нижнего.
   const start = petLayout(
@@ -217,7 +217,7 @@ function createPetWindow() {
 
   petWindow = new BrowserWindow({
     width: PET_WIDTH,
-    height: PET_HEIGHT,
+    height: windowHeight,
     x: start.wx,
     y: start.wy,
     transparent: true,
@@ -230,7 +230,10 @@ function createPetWindow() {
     focusable: true,
     show: false,
     webPreferences: {
-      preload: path.join(__dirname, 'preload.js')
+      preload: path.join(__dirname, 'preload.js'),
+      // Проверка --pet-test шлёт события мыши сама и не должна зависеть от
+      // настоящего курсора на рабочем столе.
+      additionalArguments: process.argv.includes('--pet-test') ? ['--pet-test'] : []
     }
   });
 
@@ -277,8 +280,13 @@ function createPetWindow() {
   petWindow.on('closed', () => {
     clearInterval(petState.timer);
     petState.timer = null;
+    if (petState.dragTimer) {
+      clearTimeout(petState.dragTimer);
+      petState.dragTimer = null;
+    }
     petState.dragging = false;
     petState.dragStart = null;
+    petState.dragTarget = null;
     petWindow = null;
   });
 }
@@ -494,6 +502,7 @@ app.whenReady().then(() => {
     if (petState.dragging) return; // повторный старт не сбрасывает точку отсчёта
     petState.dragging = true;
     petState.dragStart = { x: petState.petX, y: petState.petY };
+    petState.dragTarget = null;
     if (petState.moving) {
       setPetMoving(false);
       petState.stoppedByDrag = true;
@@ -509,7 +518,18 @@ app.whenReady().then(() => {
     if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
 
     const start = petState.dragStart;
-    movePet(start.x + dx, start.y + dy);
+    petState.dragTarget = { x: start.x + dx, y: start.y + dy };
+
+    // Кадр уже занят: последнюю точку заберём, когда он закончится.
+    if (petState.dragTimer) return;
+
+    movePet(petState.dragTarget.x, petState.dragTarget.y);
+    petState.dragTimer = setTimeout(() => {
+      petState.dragTimer = null;
+      if (petState.dragging && petState.dragTarget) {
+        movePet(petState.dragTarget.x, petState.dragTarget.y);
+      }
+    }, DRAG_STEP_MS);
   });
 
   ipcMain.on('pet:drag-end', () => {
@@ -518,6 +538,18 @@ app.whenReady().then(() => {
     petState.dragStart = null;
     petState.stoppedByDrag = false;
     petState.pauseUntil = Date.now() + 1500;
+
+    // Последняя точка курсора могла ждать следующего кадра — ставим сразу,
+    // чтобы питомец не остался на пиксель позади мыши.
+    if (petState.dragTimer) {
+      clearTimeout(petState.dragTimer);
+      petState.dragTimer = null;
+    }
+    if (petState.dragTarget && petWindow && !petWindow.isDestroyed()) {
+      movePet(petState.dragTarget.x, petState.dragTarget.y);
+    }
+    petState.dragTarget = null;
+
     if (petWindow && !petWindow.isDestroyed()) {
       // Курсор мог отстать от окна на быстром движении: после отпускания
       // снова пропускаем клики, если мышь не над питомцем и пузырь закрыт.

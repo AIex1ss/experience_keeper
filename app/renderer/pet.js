@@ -36,6 +36,10 @@ let noteShown = false;
 let lastX = -1;
 let lastY = -1;
 
+// В проверке --pet-test события мыши шлёт сам тест; настоящую мышь на
+// рабочем столе не слушаем, иначе курсор над окном сбивает его состояние.
+const TEST_MOUSE = !!(window.keeper && window.keeper.petTest);
+
 // Перетаскивание: нажали на питомца, сдвинули дальше порога — окно поехало
 // за курсором. Короткий сдвиг считается кликом и открывает пузырь.
 const DRAG_THRESHOLD_PX = 4;
@@ -74,9 +78,9 @@ function insidePet(x, y) {
 
 /* ===== данные и пузырь ===== */
 
-// Питомец стоит внутри окна не всегда в одном месте: у краёв экрана окно
-// упирается, и главный процесс сдвигает питомца внутри него. Здесь —
-// переставляем питомца и пузырь по присланным координатам.
+// Питомец стоит внутри окна-колонны (на всю высоту рабочего стола) и у краёв
+// экрана сдвигается внутри него. Здесь — переставляем питомца и пузырь по
+// присланным координатам.
 function applyLayout(layout) {
   if (!layout) return;
   petEl.style.left = Math.round(layout.left) + 'px';
@@ -235,6 +239,7 @@ async function sendMessage() {
 /* ===== мышь ===== */
 
 document.addEventListener('mousemove', (event) => {
+  if (TEST_MOUSE && event.isTrusted) return;
   lastX = event.clientX;
   lastY = event.clientY;
   if (bubbleOpen) return; // пузырь открыт — окно и так принимает мышь
@@ -247,7 +252,8 @@ document.addEventListener('mousemove', (event) => {
   if (inside) touch();
 });
 
-document.addEventListener('mouseleave', () => {
+document.addEventListener('mouseleave', (event) => {
+  if (TEST_MOUSE && event.isTrusted) return;
   lastX = -1;
   lastY = -1;
   if (bubbleOpen || !pointerInside) return;
@@ -256,6 +262,7 @@ document.addEventListener('mouseleave', () => {
 });
 
 petEl.addEventListener('click', (event) => {
+  if (TEST_MOUSE && event.isTrusted) return;
   if (event.target.closest('.bubble')) return;
   // После перетаскивания клик — это просто отпущенная мышь, пузырь не нужен.
   if (suppressClick) {
@@ -295,6 +302,7 @@ function endPress() {
 // Захват указателя: пока кнопка нажата, движения мыши приходят питомцу,
 // даже если курсор обогнал окно или упёрся в край экрана.
 petEl.addEventListener('pointerdown', (event) => {
+  if (TEST_MOUSE && event.isTrusted) return;
   if (event.button !== 0) return;
   // Второй палец или повторное нажатие во время перетаскивания не должны
   // сбивать состояние: главный процесс всё ещё ведёт первое перетаскивание.
@@ -318,6 +326,7 @@ petEl.addEventListener('pointerdown', (event) => {
 });
 
 petEl.addEventListener('pointermove', (event) => {
+  if (TEST_MOUSE && event.isTrusted) return;
   if (!pressing) return;
   if (pressPointer !== null && event.pointerId !== pressPointer) return;
 
@@ -331,18 +340,27 @@ petEl.addEventListener('pointermove', (event) => {
 });
 
 petEl.addEventListener('pointerup', (event) => {
+  if (TEST_MOUSE && event.isTrusted) return;
   if (pressPointer !== null && event.pointerId !== pressPointer) return;
   endPress();
 });
-petEl.addEventListener('pointercancel', endPress);
-petEl.addEventListener('lostpointercapture', endPress);
+petEl.addEventListener('pointercancel', (event) => {
+  if (TEST_MOUSE && event.isTrusted) return;
+  endPress();
+});
+petEl.addEventListener('lostpointercapture', (event) => {
+  if (TEST_MOUSE && event.isTrusted) return;
+  endPress();
+});
 
 // Клик мимо пузыря закрывает его: окно в этот момент принимает мышь целиком.
 document.addEventListener('mousedown', (event) => {
+  if (TEST_MOUSE && event.isTrusted) return;
   if (bubbleOpen && !event.target.closest('.bubble')) closeBubble();
 });
 
 document.addEventListener('keydown', (event) => {
+  if (TEST_MOUSE && event.isTrusted) return;
   if (event.key === 'Escape') closeBubble();
 });
 
