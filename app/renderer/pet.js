@@ -1,9 +1,10 @@
 // Питомец на столе: клик по нему открывает пузырь мини-чата, перетаскивание
-// мышью двигает окно по экрану, во время ходьбы он шагает, а если долго
+// мышью двигает его по экрану, во время ходьбы он шагает, а если долго
 // стоит — садится.
 //
-// Окном, шагами и перетаскиванием управляет главный процесс: он двигает
-// прозрачное окно и присылает 'pet:moving'. Здесь — вид, пузырь и захват мыши.
+// Окном, шагами, перетаскиванием и местом питомца внутри окна управляет
+// главный процесс: он присылает 'pet:moving' и 'pet:layout'. Здесь — вид,
+// пузырь и захват мыши.
 //
 // Мышь: пока курсор не над питомцем, окно прозрачно для кликов. Как только
 // курсор над ним, говорим главному процессу «принимай мышь» — иначе по
@@ -73,6 +74,49 @@ function insidePet(x, y) {
 
 /* ===== данные и пузырь ===== */
 
+// Питомец стоит внутри окна не всегда в одном месте: у краёв экрана окно
+// упирается, и главный процесс сдвигает питомца внутри него. Здесь —
+// переставляем питомца и пузырь по присланным координатам.
+function applyLayout(layout) {
+  if (!layout) return;
+  petEl.style.left = Math.round(layout.left) + 'px';
+  petEl.style.top = Math.round(layout.top) + 'px';
+  petEl.style.right = 'auto';
+  petEl.style.bottom = 'auto';
+  layoutBubble();
+}
+
+// Пузырь встаёт над питомцем, если сверху места не меньше, иначе под ним.
+// По горизонтали прижимается к правому краю питомца, но не вылезает из окна.
+function layoutBubble() {
+  if (!bubbleOpen) return;
+
+  const pet = petEl.getBoundingClientRect();
+  const winW = window.innerWidth;
+  const winH = window.innerHeight;
+  const gap = 20;
+  const width = bubble.offsetWidth || 300;
+
+  let left = pet.right - width;
+  left = Math.max(0, Math.min(left, winW - width));
+  bubble.style.left = Math.round(left - pet.left) + 'px';
+  bubble.style.right = 'auto';
+
+  const above = pet.top - gap;
+  const below = winH - pet.bottom - gap;
+  bubble.style.maxHeight = Math.round(Math.max(above, below, 120)) + 'px';
+
+  if (above >= below) {
+    bubble.style.top = 'auto';
+    // bottom считается от низа питомца (пузырь — его ребёнок), а не от низа
+    // окна: над питомцем остаётся ровно gap, где бы в окне он ни стоял.
+    bubble.style.bottom = Math.round(pet.height + gap) + 'px';
+  } else {
+    bubble.style.top = Math.round(pet.bottom + gap - pet.top) + 'px';
+    bubble.style.bottom = 'auto';
+  }
+}
+
 async function loadData() {
   if (!window.keeper) return;
   data = await window.keeper.load();
@@ -84,6 +128,7 @@ function renderBubble() {
   const messages = data && Array.isArray(data.messages) ? data.messages : [];
   if (!messages.length) {
     bubbleList.append(el('div', 'bubble-empty', 'Пока пусто. Напишите первым.'));
+    layoutBubble();
     return;
   }
 
@@ -94,6 +139,7 @@ function renderBubble() {
   }
 
   bubbleList.scrollTop = bubbleList.scrollHeight;
+  layoutBubble();
 }
 
 function renderBubbleName() {
@@ -111,6 +157,7 @@ function showError(message) {
   // иначе длинная ошибка выталкивает крестик за пределы окна.
   bubbleError.title = bubbleError.textContent;
   bubbleError.hidden = false;
+  layoutBubble();
 }
 
 async function openBubble() {
@@ -175,6 +222,7 @@ async function sendMessage() {
       noteShown = true;
       bubbleNote.hidden = false;
     }
+    layoutBubble();
   } catch (err) {
     showError(err && err.message ? err.message : String(err));
   } finally {
@@ -314,6 +362,9 @@ document.getElementById('bubble-open').addEventListener('click', () => {
 
 async function boot() {
   if (window.keeper) {
+    window.keeper.onLayout(applyLayout);
+    applyLayout(await window.keeper.petLayout());
+
     await loadData();
     renderBubbleName();
 

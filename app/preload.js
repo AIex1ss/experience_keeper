@@ -33,6 +33,11 @@ contextBridge.exposeInMainWorld('keeper', {
   petDragMove: (dx, dy) => ipcRenderer.send('pet:drag-move', { dx: dx, dy: dy }),
   petDragEnd: () => ipcRenderer.send('pet:drag-end'),
 
+  // Где питомец стоит внутри окна: у краёв экрана он сдвигается, а окно
+  // остаётся на месте. Окну это нужно для пузыря чата.
+  petLayout: () => ipcRenderer.invoke('pet:layout-get'),
+  onLayout: (callback) => ipcRenderer.on('pet:layout', (_event, layout) => callback(layout)),
+
   // Питомец пошёл или остановился — для анимации шага и посадки.
   onMoving: (callback) => ipcRenderer.on('pet:moving', (_event, moving) => callback(moving)),
 
