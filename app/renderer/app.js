@@ -36,10 +36,23 @@ function saveSoon() {
   if (!window.keeper) return; // в браузере без Electron сохранять некуда
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
+    saveTimer = null;
     window.keeper.save(DATA).catch((err) => {
       console.error('SAVE FAILED', err);
     });
   }, 400);
+}
+
+// Срочно дописать отложенное сохранение — перед тем как перечитать файл.
+async function flushSave() {
+  if (!window.keeper || !saveTimer) return;
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  try {
+    await window.keeper.save(DATA);
+  } catch (err) {
+    console.error('SAVE FAILED', err);
+  }
 }
 
 /* ================= боковое меню ================= */
@@ -462,12 +475,15 @@ function renderEditor() {
       return;
     }
 
-    record.title = values.title;
-    record.body = values.body;
-    record.section = values.section;
+    // Запись ищем в текущих DATA: пока форма была открыта, файл мог
+    // перечитаться (питомец дописал сообщение), и прежний объект уже не в DATA.
+    const target = DATA.records.find((r) => r.id === editingId) || record;
+    target.title = values.title;
+    target.body = values.body;
+    target.section = values.section;
     close();
     afterChange();
-    noteIfHidden(record);
+    noteIfHidden(target);
   };
 
   const card = el('div', 'record editing');
@@ -758,6 +774,44 @@ function renderAll() {
   renderSettings();
 }
 
+// Другое окно (питомец на столе) изменило данные: перечитываем файл, иначе
+// наше следующее сохранение затёрло бы чужую запись целиком.
+// Своё несохранённое сначала дописываем (главный процесс сольёт сообщения),
+// и только потом читаем. Форма правки при перерисовке не закрывается: её
+// черновик живёт в полях, а запись при сохранении ищется в свежих DATA.
+let reloading = false;
+let reloadAgain = false;
+
+async function reloadData() {
+  if (reloading) {
+    reloadAgain = true;
+    return;
+  }
+
+  reloading = true;
+  try {
+    do {
+      reloadAgain = false;
+      await flushSave();
+      const fresh = await window.keeper.load();
+
+      // Пока читали, могли появиться новые местные правки: если заменить DATA
+      // сейчас, они пропадут. Сначала дописываем их и читаем заново.
+      if (saveTimer) {
+        reloadAgain = true;
+        continue;
+      }
+
+      if (fresh) {
+        DATA = fresh;
+        renderAll();
+      }
+    } while (reloadAgain);
+  } finally {
+    reloading = false;
+  }
+}
+
 async function boot() {
   if (window.keeper) {
     const saved = await window.keeper.load();
@@ -799,6 +853,17 @@ async function boot() {
       // Первый запуск: сохраняем образец, чтобы файл данных появился сразу.
       await window.keeper.save(DATA);
     }
+
+    // Питомец на столе тоже пишет сообщения — не затираем их своим сохранением.
+    window.keeper.onDataChanged(() => {
+      reloadData();
+    });
+
+    // «Открыть полностью» из пузыря питомца.
+    window.keeper.onGoto((screen) => {
+      const item = document.querySelector('[data-screen="' + screen + '"]');
+      if (item) item.click();
+    });
   }
 
   wireNav();

@@ -31,8 +31,14 @@ function createStore(filePath) {
   function save(data) {
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
     const tmp = filePath + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
-    fs.renameSync(tmp, filePath);
+    try {
+      fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
+      fs.renameSync(tmp, filePath);
+    } catch (err) {
+      // Неудачная запись не должна оставлять временный файл на диске.
+      try { fs.unlinkSync(tmp); } catch (ignored) { /* его могло не быть */ }
+      throw err;
+    }
   }
 
   return { load, save, file: () => filePath };

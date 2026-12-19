@@ -565,4 +565,443 @@ async function runCapsuleTest({ mainWindow, app, store }) {
   }
 }
 
-module.exports = { runUiTest, runMemoryTest, runProgressTest, runKnowledgeTest, runCapsuleTest };
+// Проверка питомца на столе: ходьба, размер окна, замирание под курсором,
+// посадка, пузырь чата, запись и синхронизация сообщений, «Открыть полностью»,
+// выключение ходьбы настройкой.
+// Запуск: electron . --pet-test
+async function runPetTest({ app, store, getMain, getPet, petState }) {
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const fs = require('fs');
+  const os = require('os');
+  const path = require('path');
+  const { screen } = require('electron');
+
+  const checks = [];
+  const check = (name, ok, extra) => checks.push({ name: name, ok: !!ok, extra: extra });
+
+  const TEST_FROM_BUBBLE = 'Проверка с рабочего стола';
+  const TEST_DOUBLE = 'Двойное нажатие';
+  const TEST_RACE_MAIN = 'Гонка: из окна';
+  const TEST_RACE_PET = 'Гонка: из пузыря';
+  const TEST_EDIT_PET = 'Сообщение при открытой форме';
+  const TEST_EDIT_TITLE = 'Проверка с рабочим столом (правка)';
+
+  let sitPath = '';
+  let shotPath = '';
+  let initialMessages = 0;
+
+  try {
+    await wait(1500);
+
+    const pet = getPet();
+    const main = getMain();
+
+    // Окно питомца показывается после загрузки страницы: на холодном старте
+    // это может занять больше полутора секунд. Ждём, а не считаем по часам.
+    let petReady = false;
+    for (let i = 0; i < 50 && !petReady; i += 1) {
+      if (pet && !pet.isDestroyed() && pet.isVisible()) petReady = true;
+      else await wait(200);
+    }
+    check('окно питомца создано', petReady);
+    check('окно поверх всех', !!pet && pet.isAlwaysOnTop());
+
+    const workArea = screen.getPrimaryDisplay().workArea;
+    const startX = pet.getBounds().x;
+    let moved = false;
+    for (let i = 0; i < 60 && !moved; i += 1) {
+      await wait(200);
+      if (pet.getBounds().x !== startX) moved = true;
+    }
+    check('питомец пошёл', moved, startX + ' -> ' + pet.getBounds().x);
+    check('главный процесс знает про шаг', petState.moving === true);
+
+    // Окно не должно расти на шагах: на дробном масштабе Windows (125%)
+    // setPosition копил округление и раздувал окно, питомец уезжал за экран.
+    const sizeA = pet.getBounds();
+    await wait(1500);
+    const sizeB = pet.getBounds();
+    check('окно не растёт при ходьбе',
+      Math.abs(sizeB.width - sizeA.width) <= 1 && Math.abs(sizeB.height - sizeA.height) <= 1,
+      sizeA.width + 'x' + sizeA.height + ' -> ' + sizeB.width + 'x' + sizeB.height);
+    check('окно не уехало за нижний край рабочего стола',
+      sizeB.y + sizeB.height <= workArea.y + workArea.height + 1,
+      'bottom=' + (sizeB.y + sizeB.height) + ' workBottom=' + (workArea.y + workArea.height));
+    check('окно не уехало за боковые края',
+      sizeB.x >= workArea.x && sizeB.x + sizeB.width <= workArea.x + workArea.width + 1,
+      'x=' + sizeB.x + ' w=' + sizeB.width);
+
+    // Мышь над питомцем: считает сам питомец (elementFromPoint), а не проверка.
+    await pet.webContents.executeJavaScript(`(() => {
+      const box = document.getElementById('pet').getBoundingClientRect();
+      document.dispatchEvent(new MouseEvent('mousemove', {
+        clientX: Math.round(box.left + box.width / 2),
+        clientY: Math.round(box.top + box.height / 2),
+        bubbles: true
+      }));
+      return true;
+    })()`);
+    await wait(300);
+    check('мышь над питомцем включает приём кликов', petState.hover === true);
+
+    const frozenX = pet.getBounds().x;
+    await wait(1200);
+    check('под курсором питомец стоит',
+      pet.getBounds().x === frozenX, frozenX + ' -> ' + pet.getBounds().x);
+
+    // Посадка: шесть секунд без движения.
+    await wait(6600);
+    const sitting = await pet.webContents.executeJavaScript(
+      `document.getElementById('pet').classList.contains('is-sitting')`);
+    check('после простоя садится', sitting);
+
+    // Снимок посадки — чтобы посмотреть глазами, а не по классу.
+    pet.show();
+    pet.focus();
+    await wait(300);
+    sitPath = path.join(os.tmpdir(), 'keeper_pet_sitting.png');
+    fs.writeFileSync(sitPath, (await pet.webContents.capturePage()).toPNG());
+
+    // Убираем мышь — питомец встаёт и идёт дальше.
+    await pet.webContents.executeJavaScript(`(() => {
+      document.dispatchEvent(new MouseEvent('mousemove', {
+        clientX: 4, clientY: 4, bubbles: true
+      }));
+      return true;
+    })()`);
+    await wait(400);
+    check('без курсора приём кликов выключается', petState.hover === false);
+
+    const walkStart = pet.getBounds().x;
+    await wait(2600);
+    const walked = Math.abs(pet.getBounds().x - walkStart);
+    check('после паузы идёт дальше', walked >= 30, walked);
+
+    // Клик по питомцу открывает пузырь.
+    await pet.webContents.executeJavaScript(
+      `document.getElementById('pet').click()`);
+    await wait(600);
+
+    const bubble = await pet.webContents.executeJavaScript(`(() => {
+      const box = document.getElementById('bubble').getBoundingClientRect();
+      const close = document.getElementById('bubble-close').getBoundingClientRect();
+      const hit = document.elementFromPoint(
+        Math.round(close.left + close.width / 2),
+        Math.round(close.top + close.height / 2));
+      return {
+        hidden: document.getElementById('bubble').hidden,
+        name: document.getElementById('bubble-name').textContent,
+        sitting: document.getElementById('pet').classList.contains('is-sitting'),
+        input: !!document.getElementById('bubble-input'),
+        top: Math.round(box.top), bottom: Math.round(box.bottom),
+        left: Math.round(box.left), right: Math.round(box.right),
+        w: innerWidth, h: innerHeight,
+        closeHit: !!(hit && hit.closest('#bubble-close'))
+      };
+    })()`);
+
+    check('клик открывает пузырь', bubble.hidden === false);
+    check('в пузыре имя питомца', bubble.name.length > 0, bubble.name);
+    check('в пузыре есть поле ввода', bubble.input);
+    check('при пузыре не сидит', bubble.sitting === false);
+    check('главный процесс знает про пузырь', petState.bubble === true);
+
+    // Пузырь должен целиком помещаться в окне: иначе шапка и крестик срезаны.
+    const insideWindow = (b) => b.top >= 0 && b.bottom <= b.h && b.left >= 0 && b.right <= b.w;
+    check('пузырь целиком в окне', insideWindow(bubble),
+      'top=' + bubble.top + ' bottom=' + bubble.bottom + ' h=' + bubble.h);
+    check('крестик доступен для клика', bubble.closeHit);
+
+    // Сообщение из пузыря уходит в ту же историю, что и в главном окне.
+    const before = store.load();
+    initialMessages = before.messages.length;
+
+    await pet.webContents.executeJavaScript(`(() => {
+      document.getElementById('bubble-input').value = '${TEST_FROM_BUBBLE}';
+      document.getElementById('bubble-form').dispatchEvent(
+        new Event('submit', { bubbles: true, cancelable: true }));
+      return true;
+    })()`);
+    await wait(900);
+
+    const after = store.load();
+    const last = after.messages[after.messages.length - 1];
+    check('сообщение записано на диск',
+      after.messages.length === initialMessages + 1 &&
+      last.text === TEST_FROM_BUBBLE,
+      after.messages.length + ' / ' + initialMessages);
+
+    const shown = await pet.webContents.executeJavaScript(`(() => {
+      const rows = document.querySelectorAll('#bubble-list .bubble-msg');
+      const box = document.getElementById('bubble').getBoundingClientRect();
+      return {
+        last: rows.length ? rows[rows.length - 1].textContent : '',
+        note: !document.getElementById('bubble-note').hidden,
+        top: Math.round(box.top), bottom: Math.round(box.bottom),
+        left: Math.round(box.left), right: Math.round(box.right),
+        w: innerWidth, h: innerHeight
+      };
+    })()`);
+    check('сообщение видно в пузыре',
+      shown.last.indexOf(TEST_FROM_BUBBLE) !== -1, shown.last);
+    check('сказано, что ответов пока нет', shown.note);
+    check('пузырь с примечанием целиком в окне', insideWindow(shown),
+      'top=' + shown.top + ' bottom=' + shown.bottom + ' h=' + shown.h);
+
+    // Двойное нажатие «отправить» не должно записать сообщение дважды.
+    const beforeDouble = store.load().messages.length;
+    await pet.webContents.executeJavaScript(`(() => {
+      document.getElementById('bubble-input').value = '${TEST_DOUBLE}';
+      const form = document.getElementById('bubble-form');
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      return true;
+    })()`);
+    await wait(900);
+    const afterDouble = store.load();
+    check('двойная отправка записывает одно сообщение',
+      afterDouble.messages.length === beforeDouble + 1,
+      afterDouble.messages.length + ' / ' + (beforeDouble + 1));
+
+    pet.show();
+    pet.focus();
+    await wait(400);
+    shotPath = path.join(os.tmpdir(), 'keeper_pet_bubble.png');
+    fs.writeFileSync(shotPath, (await pet.webContents.capturePage()).toPNG());
+
+    // Сбой записи: текст не теряется, ошибка видна, мусор не остаётся.
+    const dataFile = store.file();
+    const backup = dataFile + '.petbak';
+    fs.renameSync(dataFile, backup);
+    await pet.webContents.executeJavaScript(`(() => {
+      document.getElementById('bubble-input').value = 'Без файла данных';
+      document.getElementById('bubble-form').dispatchEvent(
+        new Event('submit', { bubbles: true, cancelable: true }));
+      return true;
+    })()`);
+    await wait(700);
+
+    const errState = await pet.webContents.executeJavaScript(`(() => ({
+      error: !document.getElementById('bubble-error').hidden,
+      text: document.getElementById('bubble-input').value,
+      note: !document.getElementById('bubble-note').hidden
+    }))()`);
+    check('без файла данных текст остаётся в поле',
+      errState.text === 'Без файла данных', errState.text);
+    check('ошибка записи показана', errState.error);
+    check('файл данных не создан наугад', !fs.existsSync(dataFile));
+    check('временный файл убран', !fs.existsSync(dataFile + '.tmp'));
+
+    // Длинная ошибка не должна выталкивать пузырь за окно и прятать крестик.
+    const errGeom = await pet.webContents.executeJavaScript(`(() => {
+      const box = document.getElementById('bubble-error');
+      box.textContent = 'Не записалось: ' + 'очень длинная ошибка '.repeat(30) +
+        '. Текст остался в поле.';
+      box.hidden = false;
+      const bubble = document.getElementById('bubble').getBoundingClientRect();
+      const close = document.getElementById('bubble-close').getBoundingClientRect();
+      const hit = document.elementFromPoint(
+        Math.round(close.left + close.width / 2),
+        Math.round(close.top + close.height / 2));
+      return {
+        top: Math.round(bubble.top), bottom: Math.round(bubble.bottom),
+        h: innerHeight, closeHit: !!(hit && hit.closest('#bubble-close'))
+      };
+    })()`);
+    check('длинная ошибка не выталкивает пузырь за окно',
+      errGeom.top >= 0 && errGeom.bottom <= errGeom.h, JSON.stringify(errGeom));
+    check('крестик доступен и при длинной ошибке', errGeom.closeHit);
+
+    fs.renameSync(backup, dataFile);
+    await pet.webContents.executeJavaScript(`(() => {
+      document.getElementById('bubble-input').value = '';
+      const box = document.getElementById('bubble-error');
+      box.textContent = '';
+      box.hidden = true;
+      return true;
+    })()`);
+
+    // Курсор ушёл, пока пузырь был открыт; закрываем Esc — окно должно
+    // снова пропускать клики, а не «залипнуть» на приёме мыши.
+    await pet.webContents.executeJavaScript(`(() => {
+      document.dispatchEvent(new MouseEvent('mousemove', { clientX: 4, clientY: 4, bubbles: true }));
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      return true;
+    })()`);
+    await wait(400);
+    check('Esc закрывает пузырь', petState.bubble === false);
+    check('после закрытия пузыря окно снова пропускает клики',
+      petState.hover === false);
+
+    // Гонка задержки 400 мс: сообщение из главного окна и сразу из пузыря.
+    await pet.webContents.executeJavaScript(`document.getElementById('pet').click()`);
+    await wait(500);
+
+    const beforeRace = store.load().messages.length;
+    await main.webContents.executeJavaScript(`(() => {
+      document.getElementById('chat-input').value = '${TEST_RACE_MAIN}';
+      document.getElementById('chat-send').click();
+      return true;
+    })()`);
+    await wait(120);
+    await pet.webContents.executeJavaScript(`(() => {
+      document.getElementById('bubble-input').value = '${TEST_RACE_PET}';
+      document.getElementById('bubble-form').dispatchEvent(
+        new Event('submit', { bubbles: true, cancelable: true }));
+      return true;
+    })()`);
+    await wait(1300);
+
+    const raceData = store.load();
+    const raceTexts = raceData.messages.map((m) => m.text);
+    check('оба сообщения в гонке сохранены',
+      raceTexts.indexOf(TEST_RACE_MAIN) !== -1 && raceTexts.indexOf(TEST_RACE_PET) !== -1,
+      'main=' + (raceTexts.indexOf(TEST_RACE_MAIN) !== -1) +
+      ' pet=' + (raceTexts.indexOf(TEST_RACE_PET) !== -1));
+    check('гонка не задвоила сообщения',
+      raceData.messages.length === beforeRace + 2,
+      raceData.messages.length + ' / ' + (beforeRace + 2));
+
+    const mainHasRace = await main.webContents.executeJavaScript(
+      `document.getElementById('chat-scroll').textContent.indexOf('${TEST_RACE_MAIN}') !== -1`);
+    check('главное окно показывает своё сообщение после синхронизации', mainHasRace);
+
+    // «Открыть полностью» показывает главное окно на разговоре.
+    main.hide();
+    await wait(300);
+    await pet.webContents.executeJavaScript(
+      `document.getElementById('bubble-open').click()`);
+    await wait(800);
+
+    check('«Открыть полностью» показывает окно', main.isVisible());
+    const screenId = await main.webContents.executeJavaScript(
+      `document.querySelector('.screen.active').id`);
+    check('открылся разговор', screenId === 'screen-chat', screenId);
+
+    const bubbleHidden = await pet.webContents.executeJavaScript(
+      `document.getElementById('bubble').hidden`);
+    check('пузырь закрылся', bubbleHidden === true);
+
+    // Правка записи не должна теряться, если питомец записал сообщение,
+    // пока форма была открыта.
+    const originalRecord = JSON.parse(JSON.stringify(store.load().records[0]));
+    await main.webContents.executeJavaScript(`(() => {
+      document.querySelector('.nav-item[data-screen="knowledge"]').click();
+      document.querySelector('#records .record .record-actions .link-btn').click();
+      return true;
+    })()`);
+    await wait(400);
+
+    await pet.webContents.executeJavaScript(`document.getElementById('pet').click()`);
+    await wait(500);
+    await pet.webContents.executeJavaScript(`(() => {
+      document.getElementById('bubble-input').value = '${TEST_EDIT_PET}';
+      document.getElementById('bubble-form').dispatchEvent(
+        new Event('submit', { bubbles: true, cancelable: true }));
+      return true;
+    })()`);
+    await wait(700);
+
+    await main.webContents.executeJavaScript(`(() => {
+      const input = document.querySelector('#record-editor .record-form input.form-input');
+      input.value = '${TEST_EDIT_TITLE}';
+      document.querySelector('#record-editor .btn-primary').click();
+      return true;
+    })()`);
+    await wait(1000);
+
+    const c1Data = store.load();
+    const editedRecord = c1Data.records.find((r) => r.id === originalRecord.id);
+    const c1Main = await main.webContents.executeJavaScript(`(() => {
+      const r = DATA.records.find((x) => x.id === '${originalRecord.id}') || {};
+      return { title: r.title || '', timer: !!saveTimer, reloading: reloading };
+    })()`);
+    check('правка записи сохранилась после записи питомца',
+      !!editedRecord && editedRecord.title === TEST_EDIT_TITLE,
+      (editedRecord ? editedRecord.title : 'запись не найдена') +
+      ' | disk=' + (editedRecord ? editedRecord.title : '-') +
+      ' main=' + JSON.stringify(c1Main));
+    check('сообщение питомца при открытой форме не потерялось',
+      c1Data.messages.some((m) => m.text === TEST_EDIT_PET));
+    const formClosed = await main.webContents.executeJavaScript(
+      `document.querySelectorAll('#record-editor .record-form').length === 0`);
+    check('форма правки закрылась', formClosed);
+
+    // Настройка «Питомец ходит по рабочему столу» выключает ходьбу.
+    await pet.webContents.executeJavaScript(
+      `document.getElementById('bubble-close').click()`);
+    await wait(300);
+    check('крестик закрывает пузырь', petState.bubble === false);
+
+    await main.webContents.executeJavaScript(`(async () => {
+      const d = await window.keeper.load();
+      d.settings.find((s) => s.key === 'desktop').enabled = false;
+      await window.keeper.save(d);
+      return true;
+    })()`);
+    await wait(2600);
+    const disableInfo = await main.webContents.executeJavaScript(`(async () => {
+      const d = await window.keeper.load();
+      const item = d.settings.find((s) => s.key === 'desktop');
+      return { diskDesktop: item ? item.enabled : 'нет',
+        dataDesktop: (DATA.settings.find((s) => s.key === 'desktop') || {}).enabled,
+        timer: !!saveTimer, walking: null };
+    })()`);
+    disableInfo.walking = petState.walking;
+    check('настройка выключает ходьбу', petState.walking === false,
+      JSON.stringify(disableInfo));
+    check('выключенная ходьба останавливает шаг', petState.moving === false);
+    const offX = pet.getBounds().x;
+    await wait(1500);
+    check('при выключенной настройке питомец стоит',
+      pet.getBounds().x === offX, offX + ' -> ' + pet.getBounds().x);
+
+    await main.webContents.executeJavaScript(`(async () => {
+      const d = await window.keeper.load();
+      d.settings.find((s) => s.key === 'desktop').enabled = true;
+      await window.keeper.save(d);
+      return true;
+    })()`);
+    await wait(300);
+    check('ходьба включается обратно', petState.walking === true);
+
+    const sizeEnd = pet.getBounds();
+    check('окно не выросло за всю проверку',
+      Math.abs(sizeEnd.width - sizeB.width) <= 1 && Math.abs(sizeEnd.height - sizeB.height) <= 1,
+      sizeB.width + 'x' + sizeB.height + ' -> ' + sizeEnd.width + 'x' + sizeEnd.height);
+
+    // Убираем тестовые сообщения и возвращаем запись, чтобы не мусорить.
+    const removeTexts = [TEST_FROM_BUBBLE, TEST_DOUBLE, TEST_RACE_MAIN, TEST_RACE_PET, TEST_EDIT_PET];
+    const cleanup = store.load();
+    cleanup.messages = cleanup.messages.filter((m) => removeTexts.indexOf(m.text) === -1);
+    const back = cleanup.records.find((r) => r.id === originalRecord.id);
+    if (back) {
+      back.title = originalRecord.title;
+      back.body = originalRecord.body;
+      back.section = originalRecord.section;
+    }
+    store.save(cleanup);
+    const finalData = store.load();
+    check('история восстановлена', finalData.messages.length === initialMessages,
+      finalData.messages.length + ' / ' + initialMessages);
+    check('запись восстановлена',
+      finalData.records.find((r) => r.id === originalRecord.id).title === originalRecord.title);
+
+    console.log('PETTEST: ' + JSON.stringify({
+      shot: shotPath,
+      sitting: sitPath,
+      startX: startX,
+      frozenX: frozenX,
+      workArea: workArea,
+      checks: checks,
+      failed: checks.filter((c) => !c.ok).map((c) => c.name)
+    }));
+  } catch (err) {
+    console.log('PETTEST: FAILED ' + (err && err.message ? err.message : err) +
+      ' checks=' + JSON.stringify(checks));
+  } finally {
+    app.quit();
+  }
+}
+
+module.exports = { runUiTest, runMemoryTest, runProgressTest, runKnowledgeTest, runCapsuleTest, runPetTest };

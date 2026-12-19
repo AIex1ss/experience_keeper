@@ -6,23 +6,53 @@
 </head>
 <body>
 <div class="pet" id="pet">
-  <div class="shadow"></div>
-  <svg viewBox="0 0 200 200" aria-label="Питомец">
-    <defs>
-      <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0" stop-color="#A6DCBB"/><stop offset="1" stop-color="#5DA57C"/>
-      </linearGradient>
-    </defs>
-    <path d="M100 26c34 0 58 27 58 60 0 38-26 66-58 66s-58-28-58-66c0-33 24-60 58-60z" fill="url(#body)"/>
-    <ellipse cx="100" cy="140" rx="34" ry="24" fill="#DFF3E6" opacity=".55"/>
-    <ellipse class="eye" cx="78" cy="92" rx="10" ry="12" fill="#20302A"/>
-    <ellipse class="eye" cx="122" cy="92" rx="10" ry="12" fill="#20302A"/>
-    <circle cx="81" cy="88" r="3.4" fill="#fff"/><circle cx="125" cy="88" r="3.4" fill="#fff"/>
-    <path d="M92 114q8 8 16 0" stroke="#20302A" stroke-width="3" fill="none" stroke-linecap="round"/>
-    <ellipse cx="66" cy="110" rx="8" ry="5" fill="#F2A5A5" opacity=".5"/>
-    <ellipse cx="134" cy="110" rx="8" ry="5" fill="#F2A5A5" opacity=".5"/>
-    <path d="M100 26c0-10 6-16 14-18-2 10-6 15-14 18z" fill="#4E9C6F"/>
-  </svg>
+  <!-- Пузырь мини-чата: открывается по клику на питомца -->
+  <div class="bubble" id="bubble" hidden>
+    <div class="bubble-head">
+      <span class="bubble-name" id="bubble-name">Питомец</span>
+      <button class="bubble-close" id="bubble-close" type="button" aria-label="Закрыть">×</button>
+    </div>
+
+    <div class="bubble-list" id="bubble-list"></div>
+
+    <div class="bubble-note" id="bubble-note" hidden>
+      Ответов пока нет: питомец научится отвечать на этапе 9.
+    </div>
+
+    <form class="bubble-form" id="bubble-form">
+      <input class="bubble-input" id="bubble-input" type="text" maxlength="400"
+             placeholder="Написать…" autocomplete="off">
+      <button class="bubble-send" id="bubble-send" type="submit" aria-label="Отправить">→</button>
+    </form>
+
+    <div class="bubble-error" id="bubble-error" hidden></div>
+
+    <button class="bubble-open" id="bubble-open" type="button">Открыть полностью</button>
+  </div>
+
+  <!-- Тело питомца: шаг — на .pet-body, дыхание — внутри, чтобы не спорили -->
+  <div class="pet-body" id="pet-body">
+    <div class="pet-breathe">
+      <div class="shadow"></div>
+      <svg viewBox="0 0 200 200" aria-label="Питомец">
+        <defs>
+          <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#A6DCBB"/><stop offset="1" stop-color="#5DA57C"/>
+          </linearGradient>
+        </defs>
+        <path d="M100 26c34 0 58 27 58 60 0 38-26 66-58 66s-58-28-58-66c0-33 24-60 58-60z" fill="url(#body)"/>
+        <ellipse cx="100" cy="140" rx="34" ry="24" fill="#DFF3E6" opacity=".55"/>
+        <ellipse class="eye" cx="78" cy="92" rx="10" ry="12" fill="#20302A"/>
+        <ellipse class="eye" cx="122" cy="92" rx="10" ry="12" fill="#20302A"/>
+        <circle cx="81" cy="88" r="3.4" fill="#fff"/><circle cx="125" cy="88" r="3.4" fill="#fff"/>
+        <path d="M92 114q8 8 16 0" stroke="#20302A" stroke-width="3" fill="none" stroke-linecap="round"/>
+        <ellipse cx="66" cy="110" rx="8" ry="5" fill="#F2A5A5" opacity=".5"/>
+        <ellipse cx="134" cy="110" rx="8" ry="5" fill="#F2A5A5" opacity=".5"/>
+        <path d="M100 26c0-10 6-16 14-18-2 10-6 15-14 18z" fill="#4E9C6F"/>
+      </svg>
+    </div>
+  </div>
 </div>
+<script src="pet.js"></script>
 </body>
 </html>

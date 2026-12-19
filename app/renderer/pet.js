@@ -1,0 +1,258 @@
+// Питомец на столе: клик по нему открывает пузырь мини-чата, во время ходьбы
+// он шагает, а если долго стоит — садится.
+//
+// Окном и шагами управляет главный процесс: он двигает прозрачное окно
+// и присылает 'pet:moving'. Здесь — только вид и пузырь.
+//
+// Мышь: пока курсор не над питомцем, окно прозрачно для кликов. Как только
+// курсор над ним, говорим главному процессу «принимай мышь» — иначе по
+// питомцу не щёлкнуть.
+
+const petEl = document.getElementById('pet');
+const bubble = document.getElementById('bubble');
+const bubbleName = document.getElementById('bubble-name');
+const bubbleList = document.getElementById('bubble-list');
+const bubbleNote = document.getElementById('bubble-note');
+const bubbleError = document.getElementById('bubble-error');
+const input = document.getElementById('bubble-input');
+const form = document.getElementById('bubble-form');
+const sendButton = document.getElementById('bubble-send');
+
+// Сколько стоим, прежде чем сесть, и сколько сообщений показывать в пузыре.
+const SIT_AFTER_MS = 6000;
+const SHOWN_MESSAGES = 4;
+
+let data = null;
+let bubbleOpen = false;
+let pointerInside = false;
+let moving = false;
+let sending = false;
+let sitTimer = null;
+let noteShown = false;
+// Последнее известное положение курсора в окне. Нужно, чтобы после закрытия
+// пузыря знать, где курсор на самом деле, а не где он был при открытии.
+let lastX = -1;
+let lastY = -1;
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function setSitting(on) {
+  petEl.classList.toggle('is-sitting', on);
+}
+
+// Отметить активность: питомец встаёт, таймер посадки начинается заново.
+function touch() {
+  setSitting(false);
+  clearTimeout(sitTimer);
+  sitTimer = setTimeout(() => {
+    if (!moving && !bubbleOpen) setSitting(true);
+  }, SIT_AFTER_MS);
+}
+
+function insidePet(x, y) {
+  if (x < 0 || y < 0) return false;
+  const node = document.elementFromPoint(x, y);
+  return !!(node && node.closest && node.closest('.pet'));
+}
+
+/* ===== данные и пузырь ===== */
+
+async function loadData() {
+  if (!window.keeper) return;
+  data = await window.keeper.load();
+}
+
+function renderBubble() {
+  bubbleList.innerHTML = '';
+
+  const messages = data && Array.isArray(data.messages) ? data.messages : [];
+  if (!messages.length) {
+    bubbleList.append(el('div', 'bubble-empty', 'Пока пусто. Напишите первым.'));
+    return;
+  }
+
+  for (const message of messages.slice(-SHOWN_MESSAGES)) {
+    const row = el('div', 'bubble-msg', message.text);
+    if (message.time) row.append(el('span', 'bubble-msg-time', message.time));
+    bubbleList.append(row);
+  }
+
+  bubbleList.scrollTop = bubbleList.scrollHeight;
+}
+
+function renderBubbleName() {
+  if (!data || !data.pet) {
+    bubbleName.textContent = 'Питомец';
+    return;
+  }
+  const day = typeof data.pet.day === 'number' ? ' · день ' + data.pet.day : '';
+  bubbleName.textContent = data.pet.name + day;
+}
+
+function showError(message) {
+  bubbleError.textContent = 'Не записалось: ' + message + '. Текст остался в поле.';
+  // Полный текст — во всплывающей подсказке: в пузыре он обрезан до двух строк,
+  // иначе длинная ошибка выталкивает крестик за пределы окна.
+  bubbleError.title = bubbleError.textContent;
+  bubbleError.hidden = false;
+}
+
+async function openBubble() {
+  bubbleOpen = true;
+  bubble.hidden = false;
+  bubbleError.hidden = true;
+  setSitting(false);
+  clearTimeout(sitTimer);
+  window.keeper.petBubble(true);
+
+  await loadData();
+  renderBubbleName();
+  renderBubble();
+  input.focus();
+}
+
+function closeBubble() {
+  if (!bubbleOpen) return;
+  bubbleOpen = false;
+  bubble.hidden = true;
+  bubbleError.hidden = true;
+
+  // Курсор мог уйти, пока пузырь был открыт: смотрим, где он сейчас.
+  // Если забыть это, окно остаётся принимать клики по всей площади.
+  pointerInside = lastX >= 0 && insidePet(lastX, lastY);
+  window.keeper.petBubble(false);
+  window.keeper.petPointer(pointerInside);
+  touch();
+}
+
+// Сообщение дописывает главный процесс: так два быстрых сообщения не затрут
+// друг друга, а устаревшая копия данных из окна не перезапишет чужие правки.
+async function sendMessage() {
+  if (sending) return; // второе нажатие, пока первое ещё пишется
+
+  const text = input.value.trim();
+  if (!text) return;
+
+  const now = new Date();
+  const time = String(now.getHours()).padStart(2, '0') + ':' +
+               String(now.getMinutes()).padStart(2, '0');
+
+  sending = true;
+  sendButton.disabled = true;
+  bubbleError.hidden = true;
+
+  try {
+    const answer = await window.keeper.appendMessage({ text: text, time: time });
+    if (!answer || !answer.ok) {
+      // Текст не очищаем: человек не должен набирать его заново.
+      showError(answer && answer.error ? answer.error : 'неизвестная ошибка');
+      return;
+    }
+
+    // Пока сообщение шло, человек мог начать печатать следующее — его не стираем.
+    if (input.value.trim() === text) input.value = '';
+
+    await loadData();
+    renderBubbleName();
+    renderBubble();
+    if (!noteShown) {
+      noteShown = true;
+      bubbleNote.hidden = false;
+    }
+  } catch (err) {
+    showError(err && err.message ? err.message : String(err));
+  } finally {
+    sending = false;
+    sendButton.disabled = false;
+    input.focus();
+  }
+}
+
+/* ===== мышь ===== */
+
+document.addEventListener('mousemove', (event) => {
+  lastX = event.clientX;
+  lastY = event.clientY;
+  if (bubbleOpen) return; // пузырь открыт — окно и так принимает мышь
+
+  const inside = insidePet(lastX, lastY);
+  if (inside === pointerInside) return;
+
+  pointerInside = inside;
+  if (window.keeper) window.keeper.petPointer(inside);
+  if (inside) touch();
+});
+
+document.addEventListener('mouseleave', () => {
+  lastX = -1;
+  lastY = -1;
+  if (bubbleOpen || !pointerInside) return;
+  pointerInside = false;
+  if (window.keeper) window.keeper.petPointer(false);
+});
+
+petEl.addEventListener('click', (event) => {
+  if (event.target.closest('.bubble')) return;
+  if (bubbleOpen) {
+    closeBubble();
+    return;
+  }
+  openBubble();
+});
+
+// Клик мимо пузыря закрывает его: окно в этот момент принимает мышь целиком.
+document.addEventListener('mousedown', (event) => {
+  if (bubbleOpen && !event.target.closest('.bubble')) closeBubble();
+});
+
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') closeBubble();
+});
+
+document.getElementById('bubble-close').addEventListener('click', closeBubble);
+
+form.addEventListener('submit', (event) => {
+  event.preventDefault();
+  sendMessage();
+});
+
+document.getElementById('bubble-open').addEventListener('click', () => {
+  closeBubble();
+  if (window.keeper) window.keeper.openMain();
+});
+
+/* ===== запуск ===== */
+
+async function boot() {
+  if (window.keeper) {
+    await loadData();
+    renderBubbleName();
+
+    window.keeper.onMoving((value) => {
+      moving = !!value;
+      petEl.classList.toggle('is-walking', moving);
+      if (moving) {
+        setSitting(false);
+        clearTimeout(sitTimer);
+      } else {
+        touch();
+      }
+    });
+
+    // Главное окно сохранило что-то своё — перечитываем, чтобы не разойтись.
+    window.keeper.onDataChanged(async () => {
+      await loadData();
+      renderBubbleName();
+      if (bubbleOpen) renderBubble();
+    });
+  }
+
+  touch();
+}
+
+boot();

@@ -4,8 +4,8 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('keeper', {
-  version: '0.6.0',
-  stage: 'капсула',
+  version: '0.7.0',
+  stage: 'питомец на столе',
 
   // Прочитать сохранённые данные. null — данных ещё нет, это первый запуск.
   load: () => ipcRenderer.invoke('store:load'),
@@ -17,5 +17,23 @@ contextBridge.exposeInMainWorld('keeper', {
   dataPath: () => ipcRenderer.invoke('store:path'),
 
   // Собрать капсулу и сохранить её туда, куда укажет человек.
-  exportCapsule: (data) => ipcRenderer.invoke('capsule:export', data)
+  exportCapsule: (data) => ipcRenderer.invoke('capsule:export', data),
+
+  // Дописать сообщение пользователя в историю (из пузыря питомца).
+  // Ответ: { ok: true } или { ok: false, error: '...' }.
+  appendMessage: (message) => ipcRenderer.invoke('chat:append', message),
+
+  // Питомец на столе: мышь над ним, пузырь открыт, «открыть полностью».
+  petPointer: (inside) => ipcRenderer.send('pet:pointer', inside),
+  petBubble: (open) => ipcRenderer.send('pet:bubble', open),
+  openMain: () => ipcRenderer.send('pet:open-main'),
+
+  // Питомец пошёл или остановился — для анимации шага и посадки.
+  onMoving: (callback) => ipcRenderer.on('pet:moving', (_event, moving) => callback(moving)),
+
+  // Другое окно изменило данные: перечитать файл, чтобы не перезаписать.
+  onDataChanged: (callback) => ipcRenderer.on('data:changed', () => callback()),
+
+  // Главное окно просят открыть нужный экран.
+  onGoto: (callback) => ipcRenderer.on('goto', (_event, screen) => callback(screen))
 });
