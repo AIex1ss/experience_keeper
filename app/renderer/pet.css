@@ -86,6 +86,21 @@ html, body {
   transform: scaleY(.9) translateY(5px) scaleX(1.03);
 }
 
+/* Курсор подсказывает, что питомца можно взять и перетащить */
+#pet-body {
+  cursor: grab;
+}
+
+.pet.is-dragging #pet-body {
+  cursor: grabbing;
+}
+
+/* Взяли на руки: чуть приподнимается, пока едет за курсором */
+.pet.is-dragging .pet-body {
+  animation: none;
+  transform: scale(1.04) translateY(-4px);
+}
+
 .pet.is-sitting .pet-breathe {
   animation-duration: 5.4s;
 }

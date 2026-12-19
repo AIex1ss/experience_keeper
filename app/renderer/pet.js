@@ -1,8 +1,9 @@
-// Питомец на столе: клик по нему открывает пузырь мини-чата, во время ходьбы
-// он шагает, а если долго стоит — садится.
+// Питомец на столе: клик по нему открывает пузырь мини-чата, перетаскивание
+// мышью двигает окно по экрану, во время ходьбы он шагает, а если долго
+// стоит — садится.
 //
-// Окном и шагами управляет главный процесс: он двигает прозрачное окно
-// и присылает 'pet:moving'. Здесь — только вид и пузырь.
+// Окном, шагами и перетаскиванием управляет главный процесс: он двигает
+// прозрачное окно и присылает 'pet:moving'. Здесь — вид, пузырь и захват мыши.
 //
 // Мышь: пока курсор не над питомцем, окно прозрачно для кликов. Как только
 // курсор над ним, говорим главному процессу «принимай мышь» — иначе по
@@ -33,6 +34,16 @@ let noteShown = false;
 // пузыря знать, где курсор на самом деле, а не где он был при открытии.
 let lastX = -1;
 let lastY = -1;
+
+// Перетаскивание: нажали на питомца, сдвинули дальше порога — окно поехало
+// за курсором. Короткий сдвиг считается кликом и открывает пузырь.
+const DRAG_THRESHOLD_PX = 4;
+let pressing = false;
+let dragging = false;
+let pressX = 0;
+let pressY = 0;
+let pressPointer = null;
+let suppressClick = false;
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -198,12 +209,85 @@ document.addEventListener('mouseleave', () => {
 
 petEl.addEventListener('click', (event) => {
   if (event.target.closest('.bubble')) return;
+  // После перетаскивания клик — это просто отпущенная мышь, пузырь не нужен.
+  if (suppressClick) {
+    suppressClick = false;
+    return;
+  }
   if (bubbleOpen) {
     closeBubble();
     return;
   }
   openBubble();
 });
+
+/* ===== перетаскивание ===== */
+
+function startDrag() {
+  dragging = true;
+  setSitting(false);
+  clearTimeout(sitTimer);
+  petEl.classList.add('is-dragging');
+  if (window.keeper) window.keeper.petDragStart();
+}
+
+function endPress() {
+  if (!pressing) return;
+  pressing = false;
+  pressPointer = null;
+  if (!dragging) return;
+
+  dragging = false;
+  petEl.classList.remove('is-dragging');
+  suppressClick = true; // click придёт сразу после pointerup
+  if (window.keeper) window.keeper.petDragEnd();
+  touch();
+}
+
+// Захват указателя: пока кнопка нажата, движения мыши приходят питомцу,
+// даже если курсор обогнал окно или упёрся в край экрана.
+petEl.addEventListener('pointerdown', (event) => {
+  if (event.button !== 0) return;
+  // Второй палец или повторное нажатие во время перетаскивания не должны
+  // сбивать состояние: главный процесс всё ещё ведёт первое перетаскивание.
+  if (event.isPrimary === false) return;
+  if (pressing || dragging) return;
+  const target = event.target;
+  if (target && target.closest && target.closest('.bubble')) return;
+  pressing = true;
+  dragging = false;
+  suppressClick = false;
+  pressX = event.screenX;
+  pressY = event.screenY;
+  pressPointer = event.pointerId;
+  try {
+    petEl.setPointerCapture(event.pointerId);
+  } catch (ignored) {
+    // Синтетическое событие в проверках без настоящего указателя — не беда:
+    // движения всё равно придут на элемент, пока курсор над окном.
+  }
+  touch();
+});
+
+petEl.addEventListener('pointermove', (event) => {
+  if (!pressing) return;
+  if (pressPointer !== null && event.pointerId !== pressPointer) return;
+
+  const dx = event.screenX - pressX;
+  const dy = event.screenY - pressY;
+  if (!dragging) {
+    if (dx * dx + dy * dy < DRAG_THRESHOLD_PX * DRAG_THRESHOLD_PX) return;
+    startDrag();
+  }
+  if (window.keeper) window.keeper.petDragMove(dx, dy);
+});
+
+petEl.addEventListener('pointerup', (event) => {
+  if (pressPointer !== null && event.pointerId !== pressPointer) return;
+  endPress();
+});
+petEl.addEventListener('pointercancel', endPress);
+petEl.addEventListener('lostpointercapture', endPress);
 
 // Клик мимо пузыря закрывает его: окно в этот момент принимает мышь целиком.
 document.addEventListener('mousedown', (event) => {

@@ -4,7 +4,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('keeper', {
-  version: '0.7.0',
+  version: '0.7.1',
   stage: 'питомец на столе',
 
   // Прочитать сохранённые данные. null — данных ещё нет, это первый запуск.
@@ -27,6 +27,11 @@ contextBridge.exposeInMainWorld('keeper', {
   petPointer: (inside) => ipcRenderer.send('pet:pointer', inside),
   petBubble: (open) => ipcRenderer.send('pet:bubble', open),
   openMain: () => ipcRenderer.send('pet:open-main'),
+
+  // Перетаскивание питомца мышью: окно едет за курсором.
+  petDragStart: () => ipcRenderer.send('pet:drag-start'),
+  petDragMove: (dx, dy) => ipcRenderer.send('pet:drag-move', { dx: dx, dy: dy }),
+  petDragEnd: () => ipcRenderer.send('pet:drag-end'),
 
   // Питомец пошёл или остановился — для анимации шага и посадки.
   onMoving: (callback) => ipcRenderer.on('pet:moving', (_event, moving) => callback(moving)),

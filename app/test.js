@@ -566,8 +566,8 @@ async function runCapsuleTest({ mainWindow, app, store }) {
 }
 
 // Проверка питомца на столе: ходьба, размер окна, замирание под курсором,
-// посадка, пузырь чата, запись и синхронизация сообщений, «Открыть полностью»,
-// выключение ходьбы настройкой.
+// перетаскивание мышью, посадка, пузырь чата, запись и синхронизация сообщений,
+// «Открыть полностью», выключение ходьбы настройкой.
 // Запуск: electron . --pet-test
 async function runPetTest({ app, store, getMain, getPet, petState }) {
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -588,6 +588,7 @@ async function runPetTest({ app, store, getMain, getPet, petState }) {
 
   let sitPath = '';
   let shotPath = '';
+  let dragPath = '';
   let initialMessages = 0;
 
   try {
@@ -676,6 +677,192 @@ async function runPetTest({ app, store, getMain, getPet, petState }) {
     await wait(2600);
     const walked = Math.abs(pet.getBounds().x - walkStart);
     check('после паузы идёт дальше', walked >= 30, walked);
+
+    // ===== Перетаскивание мышью =====
+    // Сначала наводим мышь на питомца: окно начинает принимать мышь и замирает.
+    await pet.webContents.executeJavaScript(`(() => {
+      const box = document.getElementById('pet-body').getBoundingClientRect();
+      window.__dragPoint = {
+        x: Math.round(box.left + box.width / 2),
+        y: Math.round(box.top + box.height / 2)
+      };
+      document.dispatchEvent(new MouseEvent('mousemove', {
+        clientX: window.__dragPoint.x,
+        clientY: window.__dragPoint.y,
+        bubbles: true
+      }));
+      return true;
+    })()`);
+    await wait(300);
+    check('перед перетаскиванием мышь над питомцем', petState.hover === true);
+
+    const dragWork = workArea;
+    const clampX = (v) => Math.min(Math.max(v, dragWork.x),
+      dragWork.x + dragWork.width - 420);
+    const clampY = (v) => Math.min(Math.max(v, dragWork.y),
+      dragWork.y + dragWork.height - 500);
+
+    const dragBefore = pet.getBounds();
+
+    // Синтетические события указателя: смещение считается по screenX/screenY,
+    // как у настоящей мыши. Короткий сдвиг в 2 px — ещё не перетаскивание.
+    const dragSmall = await pet.webContents.executeJavaScript(`(() => {
+      const body = document.getElementById('pet-body');
+      const pt = window.__dragPoint;
+      const ev = (type, x, y, extra) => new PointerEvent(type, Object.assign({
+        bubbles: true, cancelable: true, pointerId: 7, pointerType: 'mouse',
+        isPrimary: true, button: 0, buttons: 1,
+        clientX: pt.x, clientY: pt.y, screenX: x, screenY: y
+      }, extra || {}));
+      window.__dragEv = ev;
+      body.dispatchEvent(ev('pointerdown', 1000, 1000));
+      body.dispatchEvent(ev('pointermove', 1002, 1001));
+      return document.getElementById('pet').classList.contains('is-dragging');
+    })()`);
+    await wait(150);
+    check('короткий сдвиг ещё не тянет', dragSmall === false && petState.dragging === false);
+    check('короткий сдвиг не двигает окно',
+      pet.getBounds().x === dragBefore.x && pet.getBounds().y === dragBefore.y);
+
+    // Сдвиг на 120 влево и 90 вверх: окно едет за курсором.
+    const dragBig = await pet.webContents.executeJavaScript(`(() => {
+      const body = document.getElementById('pet-body');
+      body.dispatchEvent(window.__dragEv('pointermove', 880, 910));
+      return document.getElementById('pet').classList.contains('is-dragging');
+    })()`);
+    await wait(200);
+    const dragMid = pet.getBounds();
+    check('сдвиг дальше порога начинает перетаскивание',
+      dragBig === true && petState.dragging === true);
+    check('окно едет за курсором по горизонтали',
+      dragMid.x === clampX(dragBefore.x - 120),
+      dragBefore.x + ' -> ' + dragMid.x + ' (ждали ' + clampX(dragBefore.x - 120) + ')');
+    check('окно едет за курсором по вертикали',
+      dragMid.y === clampY(dragBefore.y - 90),
+      dragBefore.y + ' -> ' + dragMid.y + ' (ждали ' + clampY(dragBefore.y - 90) + ')');
+    check('при перетаскивании окно того же размера',
+      Math.abs(dragMid.width - 420) <= 1 && Math.abs(dragMid.height - 500) <= 1,
+      dragMid.width + 'x' + dragMid.height);
+
+    // Второй указатель во время перетаскивания не сбивает состояние.
+    const secondPointer = await pet.webContents.executeJavaScript(`(() => {
+      const body = document.getElementById('pet-body');
+      const pt = window.__dragPoint;
+      const ev = (type, id, x, y, extra) => new PointerEvent(type, Object.assign({
+        bubbles: true, cancelable: true, pointerId: id, pointerType: 'touch',
+        isPrimary: true, button: 0, buttons: 1,
+        clientX: pt.x, clientY: pt.y, screenX: x, screenY: y
+      }, extra || {}));
+      body.dispatchEvent(ev('pointerdown', 8, 900, 900));
+      body.dispatchEvent(ev('pointermove', 8, 100, 100));
+      body.dispatchEvent(ev('pointerup', 8, 100, 100, { buttons: 0 }));
+      return document.getElementById('pet').classList.contains('is-dragging');
+    })()`);
+    await wait(150);
+    const afterSecond = pet.getBounds();
+    check('второй указатель не сбивает перетаскивание',
+      secondPointer === true && petState.dragging === true &&
+      afterSecond.x === dragMid.x && afterSecond.y === dragMid.y,
+      'dragging=' + petState.dragging + ' ' + JSON.stringify(afterSecond));
+
+    await pet.webContents.executeJavaScript(`(() => {
+      const body = document.getElementById('pet-body');
+      body.dispatchEvent(window.__dragEv('pointerup', 880, 910, { buttons: 0 }));
+      return true;
+    })()`);
+    await wait(200);
+    check('после отпускания перетаскивание завершено',
+      petState.dragging === false && petState.dragStart === null);
+    const dragAfter = pet.getBounds();
+    check('после отпускания окно осталось на месте',
+      dragAfter.x === dragMid.x && dragAfter.y === dragMid.y,
+      dragMid.x + ',' + dragMid.y + ' -> ' + dragAfter.x + ',' + dragAfter.y);
+
+    // Отпущенная мышь порождает click — он не должен открывать пузырь.
+    await pet.webContents.executeJavaScript(`document.getElementById('pet').click()`);
+    await wait(400);
+    const hiddenAfterDrag = await pet.webContents.executeJavaScript(
+      `document.getElementById('bubble').hidden`);
+    check('клик сразу после перетаскивания не открывает пузырь',
+      hiddenAfterDrag === true && petState.bubble === false);
+
+    // Следующий обычный клик снова работает.
+    await pet.webContents.executeJavaScript(`document.getElementById('pet').click()`);
+    await wait(400);
+    check('следующий клик открывает пузырь', petState.bubble === true);
+    await pet.webContents.executeJavaScript(`document.getElementById('bubble-close').click()`);
+    await wait(300);
+
+    // У краёв экрана окно упирается и не уезжает за рабочий стол.
+    await pet.webContents.executeJavaScript(`(() => {
+      const body = document.getElementById('pet-body');
+      const ev = window.__dragEv;
+      body.dispatchEvent(ev('pointerdown', 500, 500));
+      body.dispatchEvent(ev('pointermove', 50000, 50000));
+      return true;
+    })()`);
+    await wait(200);
+    const edgeBR = pet.getBounds();
+    check('окно не уезжает за правый нижний край',
+      edgeBR.x === dragWork.x + dragWork.width - 420 &&
+      edgeBR.y === dragWork.y + dragWork.height - 500,
+      JSON.stringify(edgeBR));
+
+    await pet.webContents.executeJavaScript(`(() => {
+      const body = document.getElementById('pet-body');
+      body.dispatchEvent(window.__dragEv('pointermove', -50000, -50000));
+      return true;
+    })()`);
+    await wait(200);
+    const edgeTL = pet.getBounds();
+    check('окно не уезжает за левый верхний край',
+      edgeTL.x === dragWork.x && edgeTL.y === dragWork.y,
+      JSON.stringify(edgeTL));
+    check('окно осталось целиком в рабочем столе',
+      edgeTL.x >= dragWork.x && edgeTL.y >= dragWork.y &&
+      edgeTL.x + edgeTL.width <= dragWork.x + dragWork.width + 1 &&
+      edgeTL.y + edgeTL.height <= dragWork.y + dragWork.height + 1,
+      JSON.stringify(edgeTL) + ' work=' + JSON.stringify(dragWork));
+
+    await pet.webContents.executeJavaScript(`(() => {
+      const body = document.getElementById('pet-body');
+      body.dispatchEvent(window.__dragEv('pointerup', -50000, -50000, { buttons: 0 }));
+      return true;
+    })()`);
+    await wait(200);
+    // Браузер после отпускания мыши присылает click — пузырь не должен открыться.
+    await pet.webContents.executeJavaScript(`document.getElementById('pet').click()`);
+    await wait(300);
+    const hiddenAfterEdgeDrag = await pet.webContents.executeJavaScript(
+      `document.getElementById('bubble').hidden`);
+    check('после перетаскивания к краю click не открывает пузырь',
+      hiddenAfterEdgeDrag === true && petState.bubble === false);
+
+    // Снимок: питомец в перетащенном месте, а не в привычном углу.
+    pet.show();
+    await wait(250);
+    dragPath = path.join(os.tmpdir(), 'keeper_pet_dragged.png');
+    fs.writeFileSync(dragPath, (await pet.webContents.capturePage()).toPNG());
+
+    // Убираем мышь: питомец идёт дальше на той высоте, куда его положили.
+    await pet.webContents.executeJavaScript(`(() => {
+      document.dispatchEvent(new MouseEvent('mousemove', {
+        clientX: 4, clientY: 4, bubbles: true
+      }));
+      return true;
+    })()`);
+    await wait(300);
+    check('после перетаскивания мышь вне питомца', petState.hover === false);
+    const dragWalkX = pet.getBounds().x;
+    await wait(2600);
+    const dragWalk = pet.getBounds();
+    check('после перетаскивания питомец снова ходит',
+      Math.abs(dragWalk.x - dragWalkX) >= 30, dragWalkX + ' -> ' + dragWalk.x);
+    check('ходит на той высоте, куда его положили',
+      dragWalk.y === edgeTL.y, dragWalk.y + ' / ' + edgeTL.y);
+    check('окно не выросло после перетаскивания',
+      Math.abs(dragWalk.width - 420) <= 1 && Math.abs(dragWalk.height - 500) <= 1,
+      dragWalk.width + 'x' + dragWalk.height);
 
     // Клик по питомцу открывает пузырь.
     await pet.webContents.executeJavaScript(
@@ -990,6 +1177,7 @@ async function runPetTest({ app, store, getMain, getPet, petState }) {
     console.log('PETTEST: ' + JSON.stringify({
       shot: shotPath,
       sitting: sitPath,
+      dragged: dragPath,
       startX: startX,
       frozenX: frozenX,
       workArea: workArea,

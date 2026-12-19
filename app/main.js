@@ -64,6 +64,8 @@ const PET_MARGIN = 8;
 const petState = {
   hover: false,   // курсор над питомцем
   bubble: false,  // открыт пузырь чата
+  dragging: false, // питомца тащат мышью
+  dragStart: null, // границы окна в начале перетаскивания
   moving: false,  // идёт переход
   walking: true,  // разрешена ли ходьба настройкой
   dir: -1,
@@ -71,6 +73,7 @@ const petState = {
   pauseUntil: 0,
   stoppedByHover: false,
   stoppedByBubble: false,
+  stoppedByDrag: false,
   timer: null
 };
 
@@ -175,6 +178,8 @@ function createPetWindow() {
   petWindow.on('closed', () => {
     clearInterval(petState.timer);
     petState.timer = null;
+    petState.dragging = false;
+    petState.dragStart = null;
     petWindow = null;
   });
 }
@@ -199,7 +204,7 @@ function walkTick() {
 
   const now = Date.now();
   if (!petState.walking) return;
-  if (petState.hover || petState.bubble) return;
+  if (petState.hover || petState.bubble || petState.dragging) return;
   if (now < petState.pauseUntil) return;
 
   if (!petState.moving) {
@@ -347,7 +352,8 @@ app.whenReady().then(() => {
     const inside = value === true;
     petState.hover = inside;
     if (petWindow && !petWindow.isDestroyed()) {
-      petWindow.setIgnoreMouseEvents(!inside && !petState.bubble, { forward: true });
+      petWindow.setIgnoreMouseEvents(
+        !inside && !petState.bubble && !petState.dragging, { forward: true });
     }
 
     // Навели мышь — питомец останавливается и стоит, пока она там.
@@ -387,6 +393,56 @@ app.whenReady().then(() => {
   ipcMain.on('pet:open-main', () => {
     console.log('PET: open main window');
     openMainWindow('chat');
+  });
+
+  // Перетаскивание питомца: окно едет за курсором, оставаясь в пределах
+  // рабочего стола. Высота запоминается: после отпускания питомец ходит
+  // влево-вправо там, куда его положили.
+  ipcMain.on('pet:drag-start', () => {
+    if (!petWindow || petWindow.isDestroyed()) return;
+    if (petState.dragging) return; // повторный старт не сбрасывает точку отсчёта
+    petState.dragging = true;
+    petState.dragStart = petWindow.getBounds();
+    if (petState.moving) {
+      setPetMoving(false);
+      petState.stoppedByDrag = true;
+    }
+    console.log('PET: drag start ' + JSON.stringify(petState.dragStart));
+  });
+
+  ipcMain.on('pet:drag-move', (_event, delta) => {
+    if (!petWindow || petWindow.isDestroyed()) return;
+    if (!petState.dragging || !petState.dragStart) return;
+    const dx = Number(delta && delta.dx);
+    const dy = Number(delta && delta.dy);
+    if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
+
+    const desktop = area();
+    const start = petState.dragStart;
+    const maxX = Math.max(desktop.x, desktop.x + desktop.width - PET_WIDTH);
+    const maxY = Math.max(desktop.y, desktop.y + desktop.height - PET_HEIGHT);
+    const clamp = (value, min, max) => Math.min(Math.max(value, min), max);
+
+    petWindow.setBounds({
+      x: Math.round(clamp(start.x + dx, desktop.x, maxX)),
+      y: Math.round(clamp(start.y + dy, desktop.y, maxY)),
+      width: PET_WIDTH,
+      height: PET_HEIGHT
+    }, false);
+  });
+
+  ipcMain.on('pet:drag-end', () => {
+    if (!petState.dragging) return;
+    petState.dragging = false;
+    petState.dragStart = null;
+    petState.stoppedByDrag = false;
+    petState.pauseUntil = Date.now() + 1500;
+    if (petWindow && !petWindow.isDestroyed()) {
+      // Курсор мог отстать от окна на быстром движении: после отпускания
+      // снова пропускаем клики, если мышь не над питомцем и пузырь закрыт.
+      petWindow.setIgnoreMouseEvents(!petState.hover && !petState.bubble, { forward: true });
+      console.log('PET: drag end ' + JSON.stringify(petWindow.getBounds()));
+    }
   });
 
   // Капсула: собрать архив и спросить, куда его положить.
