@@ -32,9 +32,11 @@ contextBridge.exposeInMainWorld('keeper', {
   petBubble: (open) => ipcRenderer.send('pet:bubble', open),
   openMain: () => ipcRenderer.send('pet:open-main'),
 
-  // Перетаскивание питомца мышью: окно едет за курсором.
-  petDragStart: () => ipcRenderer.send('pet:drag-start'),
-  petDragMove: (dx, dy) => ipcRenderer.send('pet:drag-move', { dx: dx, dy: dy }),
+  // Перетаскивание питомца мышью: окно едет за курсором. Передаём экранные
+  // координаты события: главный процесс переводит их в физические пиксели,
+  // чтобы питомец одинаково шёл за мышью на мониторах с разным масштабом.
+  petDragStart: (screenX, screenY) => ipcRenderer.send('pet:drag-start', { screenX: screenX, screenY: screenY }),
+  petDragMove: (screenX, screenY) => ipcRenderer.send('pet:drag-move', { screenX: screenX, screenY: screenY }),
   petDragEnd: () => ipcRenderer.send('pet:drag-end'),
 
   // Где питомец стоит внутри окна: у краёв экрана он сдвигается, а окно

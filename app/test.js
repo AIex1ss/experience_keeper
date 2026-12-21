@@ -869,30 +869,46 @@ async function runPetTest({ app, store, getMain, getPet, petState }) {
     check('питомца можно дотащить до нижнего края',
       Math.abs(petBR.bottom - (dragWork.y + dragWork.height)) <= 1, JSON.stringify(petBR));
 
+    // Тянем ровно до левого верхнего угла основного монитора, а не за него:
+    // за его пределами уже второй монитор, и питомец ушёл бы туда. Смещение
+    // считается от точки нажатия (dragStart — в физических пикселях), а не
+    // от текущего положения: питомец мог успеть пройти пару пикселей.
+    const primaryScale = screen.getPrimaryDisplay().scaleFactor;
+    const edgeDragStart = petState.dragStart;
+    const toLeftTopX = 500 - (edgeDragStart.x / primaryScale - dragWork.x);
+    const toLeftTopY = 500 - (edgeDragStart.y / primaryScale - dragWork.y);
     await pet.webContents.executeJavaScript(`(() => {
       const body = document.getElementById('pet-body');
-      body.dispatchEvent(window.__dragEv('pointermove', -50000, -50000));
+      body.dispatchEvent(window.__dragEv('pointermove', ${toLeftTopX}, ${toLeftTopY}));
       return true;
     })()`);
     await wait(200);
     const edgeTL = pet.getBounds();
     const petTL = await petOnScreen();
-    check('окно не уезжает за левый верхний край',
-      edgeTL.x === dragWork.x && edgeTL.y === dragWork.y,
+    // У левого края окно целиком остаётся на основном мониторе: заходить на
+    // соседний монитор нельзя — Windows выбирает масштаб окна по его
+    // DIP-координате, и окно с отрицательным x переезжает на левый монитор с
+    // другим масштабом. Питомец при этом всё равно у самого края (едет внутри
+    // окна).
+    check('окно у левого края остаётся на основном мониторе',
+      edgeTL.x === dragWork.x && edgeTL.y === dragWork.y &&
+      edgeTL.height === dragWork.height,
       JSON.stringify(edgeTL));
     check('питомца можно дотащить до левого края',
       Math.abs(petTL.left - dragWork.x) <= 1, JSON.stringify(petTL));
     check('питомца можно дотащить до верхнего края',
       Math.abs(petTL.top - dragWork.y) <= 1, JSON.stringify(petTL));
-    check('окно осталось целиком в рабочем столе',
-      edgeTL.x >= dragWork.x && edgeTL.y >= dragWork.y &&
+    const virtualLeftDip = Math.min(
+      ...screen.getAllDisplays().map((d) => d.workArea.x));
+    check('окно у левого края не выходит за виртуальный стол и правый нижний край',
+      edgeTL.x >= virtualLeftDip && edgeTL.y >= dragWork.y &&
       edgeTL.x + edgeTL.width <= dragWork.x + dragWork.width + 1 &&
       edgeTL.y + edgeTL.height <= dragWork.y + dragWork.height + 1,
       JSON.stringify(edgeTL) + ' work=' + JSON.stringify(dragWork));
 
     await pet.webContents.executeJavaScript(`(() => {
       const body = document.getElementById('pet-body');
-      body.dispatchEvent(window.__dragEv('pointerup', -50000, -50000, { buttons: 0 }));
+      body.dispatchEvent(window.__dragEv('pointerup', ${toLeftTopX}, ${toLeftTopY}, { buttons: 0 }));
       return true;
     })()`);
     await wait(200);
@@ -1399,6 +1415,157 @@ async function runPetTest({ app, store, getMain, getPet, petState }) {
       Math.abs(sizeEnd.width - sizeB.width) <= 1 && Math.abs(sizeEnd.height - sizeB.height) <= 1,
       sizeB.width + 'x' + sizeB.height + ' -> ' + sizeEnd.width + 'x' + sizeEnd.height);
 
+    // Второй монитор: питомца можно перетащить через границу. Пока тащат, он
+    // может висеть на границе; после отпускания доводка ставит его целиком на
+    // монитор, где большая часть, и окно-колонна берёт высоту этого монитора.
+    // Геометрия — в физических пикселях: у мониторов может быть разный масштаб
+    // (125% и 100%), а DIP-координаты Electron между ними не непрерывны.
+    const allDisplays = screen.getAllDisplays();
+    const primaryDisplay = screen.getPrimaryDisplay();
+    const otherDisplay = allDisplays.find((d) => d.id !== primaryDisplay.id);
+    const physInfo = (display) => {
+      const scale = display.scaleFactor;
+      const bounds = display.bounds;
+      const workArea = display.workArea;
+      const origin = screen.dipToScreenPoint({ x: bounds.x, y: bounds.y });
+      return {
+        scale: scale,
+        physX: origin.x,
+        physY: origin.y,
+        physW: bounds.width * scale,
+        physH: bounds.height * scale,
+        work: {
+          x: origin.x + (workArea.x - bounds.x) * scale,
+          y: origin.y + (workArea.y - bounds.y) * scale,
+          width: workArea.width * scale,
+          height: workArea.height * scale
+        }
+      };
+    };
+    const pInfo = physInfo(primaryDisplay);
+    const oInfo = otherDisplay ? physInfo(otherDisplay) : null;
+    const pArea = primaryDisplay.workArea;
+    const oArea = otherDisplay ? otherDisplay.workArea : null;
+    const onLeft = !!oArea && oArea.x + oArea.width === pArea.x;
+    const onRight = !!oArea && pArea.x + pArea.width === oArea.x;
+    let secondMonitor = 'нет второго монитора';
+    if (otherDisplay && (onLeft || onRight)) {
+      secondMonitor = 'проверен';
+      const boundaryPhys = onLeft ? pInfo.work.x : pInfo.work.x + pInfo.work.width;
+      const boundary = onLeft ? pArea.x : pArea.x + pArea.width;
+      // Пока питомец висит на границе, окно принадлежит тому монитору, где
+      // его центр: слева от основного — левому, справа — основному.
+      const straddleScale = onLeft ? oInfo.scale : pInfo.scale;
+      const otherMajorPhysX = boundaryPhys - 75 * straddleScale + (onLeft ? -1 : 1);
+      const primaryMajorPhysX = boundaryPhys - 75 * straddleScale + (onLeft ? 1 : -1);
+      const otherMajorDipX = boundary - 75 + (onLeft ? -1 : 1) / straddleScale;
+      const primaryMajorDipX = boundary - 75 + (onLeft ? 1 : -1) / straddleScale;
+      const otherEdgeDipX = onLeft ? oArea.x + oArea.width - 150 : oArea.x;
+      const primaryEdgeDipX = onLeft ? pArea.x : pArea.x + pArea.width - 150;
+      const virtualLeft = Math.min(...allDisplays.map((d) => d.workArea.x));
+      const virtualRight = Math.max(...allDisplays.map((d) => d.workArea.x + d.workArea.width));
+
+      // Останавливаем ходьбу: наводим мышь на питомца.
+      await pet.webContents.executeJavaScript(`(() => {
+        const box = document.getElementById('pet-body').getBoundingClientRect();
+        document.dispatchEvent(new MouseEvent('mousemove', {
+          clientX: Math.round(box.left + box.width / 2),
+          clientY: Math.round(box.top + box.height / 2),
+          bubbles: true
+        }));
+        return true;
+      })()`);
+      await wait(250);
+
+      // Потянуть питомца в физическую точку (targetPhysX, targetPhysY).
+      // Синтетические события мыши задаём в DIP того монитора, где окно
+      // сейчас: смещение умножается на его масштаб и даёт сдвиг в физических
+      // пикселях. Возвращаем экранные координаты, чтобы тем же событием
+      // отпустить кнопку.
+      const dragToPhys = async (targetPhysX, targetPhysY) => {
+        const scale = petState.scale;
+        const dx = (targetPhysX - petState.physX) / scale;
+        const dy = (targetPhysY - petState.physY) / scale;
+        const sx = 4000 + dx;
+        const sy = 4000 + dy;
+        await pet.webContents.executeJavaScript(`(() => {
+          const body = document.getElementById('pet-body');
+          body.dispatchEvent(window.__dragEv('pointerdown', 4000, 4000));
+          body.dispatchEvent(window.__dragEv('pointermove', ${sx}, ${sy}));
+          return true;
+        })()`);
+        await wait(150);
+        return { sx: sx, sy: sy };
+      };
+      const releaseAt = async (sx, sy) => {
+        await pet.webContents.executeJavaScript(`(() => {
+          document.getElementById('pet-body').dispatchEvent(
+            window.__dragEv('pointerup', ${sx}, ${sy}, { buttons: 0 }));
+          return true;
+        })()`);
+        await wait(500);
+      };
+
+      // Питомец сейчас в левом верхнем углу основного монитора.
+      const mmYPhys = Math.min(Math.max(petState.physY, oInfo.work.y),
+        oInfo.work.y + oInfo.work.height - 150 * oInfo.scale);
+      const mmYDip = oArea.y + (mmYPhys - oInfo.work.y) / oInfo.scale;
+
+      // Цель — центр питомца на 1 px за границей: большая часть уже на другом
+      // мониторе, но питомец ещё висит на границе.
+      const mmDrag = await dragToPhys(otherMajorPhysX, mmYPhys);
+      const mmAcross = await petOnScreen();
+      check('на границе мониторов питомец висит на двух',
+        mmAcross.left < boundary && mmAcross.right > boundary &&
+        Math.abs(mmAcross.left - otherMajorDipX) <= 1,
+        JSON.stringify(mmAcross) + ' граница=' + boundary + ' ждали left=' + otherMajorDipX);
+      await releaseAt(mmDrag.sx, mmDrag.sy);
+      const mmSettled = await petOnScreen();
+      const mmBounds = pet.getBounds();
+      const insideOther = mmSettled.left >= oArea.x &&
+        mmSettled.right <= oArea.x + oArea.width &&
+        mmSettled.top >= oArea.y && mmSettled.bottom <= oArea.y + oArea.height;
+      check('питомца можно перетащить на второй монитор',
+        insideOther && Math.abs(mmSettled.left - otherEdgeDipX) <= 1,
+        JSON.stringify(mmSettled) + ' ждали left=' + otherEdgeDipX + ' монитор=' + JSON.stringify(oArea));
+      check('доводка ставит питомца целиком на монитор с большей частью',
+        petState.settling === false && Math.abs(mmSettled.left - otherEdgeDipX) <= 1 &&
+        Math.abs(mmSettled.top - mmYDip) <= 1,
+        JSON.stringify(mmSettled) + ' ждали top=' + mmYDip);
+      check('окно-колонна на втором мониторе берёт его высоту',
+        Math.abs(mmBounds.width - 420) <= 1 &&
+        Math.abs(mmBounds.height - Math.max(500, oArea.height)) <= 1 &&
+        mmBounds.y === oArea.y,
+        JSON.stringify(mmBounds) + ' ждали 420x' + Math.max(500, oArea.height) + ' y=' + oArea.y);
+      check('окно на втором мониторе не выходит за виртуальный стол',
+        mmBounds.x >= virtualLeft && mmBounds.x + mmBounds.width <= virtualRight,
+        JSON.stringify(mmBounds) + ' стол=' + virtualLeft + '..' + virtualRight);
+
+      // Обратно на основной монитор — тоже через границу и с доводкой.
+      const backYPhys = Math.min(Math.max(petState.physY, pInfo.work.y),
+        pInfo.work.y + pInfo.work.height - 150 * pInfo.scale);
+      const backYDip = pArea.y + (backYPhys - pInfo.work.y) / pInfo.scale;
+      const backDrag = await dragToPhys(primaryMajorPhysX, backYPhys);
+      const backAcross = await petOnScreen();
+      check('обратно на границе питомец снова на двух мониторах',
+        backAcross.left < boundary && backAcross.right > boundary &&
+        Math.abs(backAcross.left - primaryMajorDipX) <= 1,
+        JSON.stringify(backAcross) + ' граница=' + boundary + ' ждали left=' + primaryMajorDipX);
+      await releaseAt(backDrag.sx, backDrag.sy);
+      const mmBack = await petOnScreen();
+      const mmBackBounds = pet.getBounds();
+      const insidePrimary = mmBack.left >= pArea.x &&
+        mmBack.right <= pArea.x + pArea.width &&
+        mmBack.top >= pArea.y && mmBack.bottom <= pArea.y + pArea.height;
+      check('питомец возвращается на основной монитор',
+        insidePrimary && Math.abs(mmBack.left - primaryEdgeDipX) <= 1,
+        JSON.stringify(mmBack) + ' ждали left=' + primaryEdgeDipX + ' монитор=' + JSON.stringify(pArea));
+      check('окно-колонна вернулось на высоту основного монитора',
+        Math.abs(mmBackBounds.height - Math.max(500, pArea.height)) <= 1 &&
+        mmBackBounds.y === pArea.y,
+        JSON.stringify(mmBackBounds));
+    }
+
     // Убираем тестовые сообщения и возвращаем запись, чтобы не мусорить.
     const removeTexts = [TEST_FROM_BUBBLE, TEST_DOUBLE, TEST_RACE_MAIN, TEST_RACE_PET, TEST_EDIT_PET];
     const cleanup = store.load();
@@ -1423,6 +1590,7 @@ async function runPetTest({ app, store, getMain, getPet, petState }) {
       startX: startX,
       frozenX: frozenX,
       workArea: workArea,
+      secondMonitor: secondMonitor,
       checks: checks,
       failed: checks.filter((c) => !c.ok).map((c) => c.name)
     }));

@@ -285,7 +285,7 @@ function startDrag() {
   petEl.classList.add('is-dragging');
   // Сначала сообщаем главному процессу, что тащим: иначе petPointer(false)
   // из closeBubble выключит приём мыши посреди перетаскивания.
-  if (window.keeper) window.keeper.petDragStart();
+  if (window.keeper) window.keeper.petDragStart(pressX, pressY);
   // Взяли питомца на руки — пузырь закрываем: он привязан к месту питомца,
   // а таскают его обычно в другое.
   if (bubbleOpen) closeBubble();
@@ -341,7 +341,7 @@ petEl.addEventListener('pointermove', (event) => {
     if (dx * dx + dy * dy < DRAG_THRESHOLD_PX * DRAG_THRESHOLD_PX) return;
     startDrag();
   }
-  if (window.keeper) window.keeper.petDragMove(dx, dy);
+  if (window.keeper) window.keeper.petDragMove(event.screenX, event.screenY);
 });
 
 petEl.addEventListener('pointerup', (event) => {
