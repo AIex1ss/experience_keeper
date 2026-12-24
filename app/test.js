@@ -565,16 +565,25 @@ async function runCapsuleTest({ mainWindow, app, store }) {
   }
 }
 
-// Проверка питомца на столе: ходьба, размер окна, замирание под курсором,
-// перетаскивание мышью, посадка, пузырь чата, запись и синхронизация сообщений,
-// «Открыть полностью», выключение ходьбы настройкой.
+// Проверка питомца на столе: неподвижные подложки на каждый монитор, плавная
+// ходьба через requestAnimationFrame, замирание под курсором, перетаскивание
+// (в том числе через границу мониторов с разным масштабом), посадка, пузырь
+// чата, запись и синхронизация сообщений, «Открыть полностью», выключение
+// ходьбы настройкой.
 // Запуск: electron . --pet-test
-async function runPetTest({ app, store, getMain, getPet, petState }) {
+async function runPetTest({ app, store, getMain, getPetWindows, petState, syncPetMouseAt }) {
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const fs = require('fs');
   const os = require('os');
   const path = require('path');
   const { screen } = require('electron');
+  // Снимок файлов данных до проверки: даже при сбое посреди неё возвращаем
+  // всё байт-в-байт (на свежем профиле файла ещё нет — его не должно остаться).
+  const dataFile0 = store.file();
+  const fileSnapshot = new Map();
+  for (const file of [dataFile0, dataFile0 + '.petbak', dataFile0 + '.tmp', dataFile0 + '.broken']) {
+    fileSnapshot.set(file, fs.existsSync(file) ? fs.readFileSync(file) : null);
+  }
 
   const checks = [];
   const check = (name, ok, extra) => checks.push({ name: name, ok: !!ok, extra: extra });
@@ -591,82 +600,126 @@ async function runPetTest({ app, store, getMain, getPet, petState }) {
   let dragPath = '';
   let initialMessages = 0;
 
-  try {
-    await wait(1500);
+  // Живые подложки: по одной на монитор.
+  const liveEntries = () => (getPetWindows() || []).filter((e) => e && !e.win.isDestroyed());
+  const boundsSnapshot = () => liveEntries().map((e) => ({
+    id: e.displayId,
+    bounds: JSON.stringify(e.win.getBounds())
+  }));
+  const boundsUnchanged = (snapshot) => {
+    const now = liveEntries();
+    return snapshot.every((item) => {
+      const e = now.find((x) => x.displayId === item.id);
+      return !!e && JSON.stringify(e.win.getBounds()) === item.bounds;
+    });
+  };
 
-    const pet = getPet();
-    const main = getMain();
-
-    // Окно питомца показывается после загрузки страницы: на холодном старте
-    // это может занять больше полутора секунд. Ждём, а не считаем по часам.
-    let petReady = false;
-    for (let i = 0; i < 50 && !petReady; i += 1) {
-      if (pet && !pet.isDestroyed() && pet.isVisible()) petReady = true;
-      else await wait(200);
-    }
-    check('окно питомца создано', petReady);
-    check('окно поверх всех', !!pet && pet.isAlwaysOnTop());
-
-    const workArea = screen.getPrimaryDisplay().workArea;
-
-    // Положение самого питомца на экране: окно большое, питомец внутри него
-    // может стоять в разных местах (у краёв экрана окно упирается), поэтому
-    // ходьбу и перетаскивание проверяем по питомцу, а не по окну.
-    const petOnScreen = async () => {
-      const bounds = pet.getBounds();
-      const rect = await pet.webContents.executeJavaScript(`(() => {
-        const box = document.getElementById('pet').getBoundingClientRect();
-        return { left: box.left, top: box.top, right: box.right, bottom: box.bottom };
-      })()`);
+  // Что показывает подложка: где её питомец в CSS-пикселях окна и в физических
+  // пикселях экрана. Скрытый питомец (display:none) считается невидимым.
+  const readView = async (entry) => {
+    const raw = await entry.win.webContents.executeJavaScript(`(() => {
+      const el = document.getElementById('pet');
+      const box = el.getBoundingClientRect();
+      const b = document.getElementById('bubble');
+      const bbox = b.getBoundingClientRect();
       return {
-        left: Math.round(bounds.x + rect.left), top: Math.round(bounds.y + rect.top),
-        right: Math.round(bounds.x + rect.right), bottom: Math.round(bounds.y + rect.bottom)
+        shown: el.style.display !== 'none' && box.width > 0,
+        left: box.left, top: box.top, right: box.right, bottom: box.bottom,
+        width: box.width, height: box.height,
+        walking: el.classList.contains('is-walking'),
+        sitting: el.classList.contains('is-sitting'),
+        dragging: el.classList.contains('is-dragging'),
+        bubbleHidden: b.hidden,
+        bubble: {
+          top: Math.round(bbox.top), bottom: Math.round(bbox.bottom),
+          left: Math.round(bbox.left), right: Math.round(bbox.right)
+        },
+        w: innerWidth, h: innerHeight
       };
-    };
-
-    // Увести мышь в точку окна мимо питомца: он может стоять в любом месте,
-    // в том числе в самом углу, где раньше было пусто.
-    const mouseAway = () => pet.webContents.executeJavaScript(`(() => {
-      const p = document.getElementById('pet').getBoundingClientRect();
-      const points = [[4, 4], [innerWidth - 4, 4], [4, innerHeight - 4], [innerWidth - 4, innerHeight - 4]];
-      for (const point of points) {
-        const x = point[0];
-        const y = point[1];
-        if (x < p.left || x > p.right || y < p.top || y > p.bottom) {
-          document.dispatchEvent(new MouseEvent('mousemove', { clientX: x, clientY: y, bubbles: true }));
-          return { x: x, y: y };
-        }
-      }
-      return null;
     })()`);
+    const info = entry.info;
+    const scale = info.scale || 1;
+    return {
+      entry: entry,
+      info: info,
+      shown: raw.shown,
+      raw: raw,
+      phys: {
+        left: info.work.x + raw.left * scale,
+        top: info.work.y + raw.top * scale,
+        right: info.work.x + raw.right * scale,
+        bottom: info.work.y + raw.bottom * scale,
+        width: raw.width * scale,
+        height: raw.height * scale
+      }
+    };
+  };
 
-    const startX = (await petOnScreen()).left;
-    let moved = false;
-    for (let i = 0; i < 60 && !moved; i += 1) {
-      await wait(200);
-      if ((await petOnScreen()).left !== startX) moved = true;
+  const petViews = async () => {
+    const out = [];
+    for (const entry of liveEntries()) out.push(await readView(entry));
+    return out;
+  };
+
+  // Видимая часть питомца: объединение физических прямоугольников всех
+  // подложек, которые его сейчас рисуют. На границе мониторов это две
+  // подложки с одинаковыми физическими координатами.
+  const petOnScreen = async () => {
+    const views = (await petViews()).filter((v) => v.shown);
+    if (!views.length) {
+      return {
+        left: NaN, top: NaN, right: NaN, bottom: NaN, width: 0, height: 0,
+        count: 0, views: []
+      };
     }
-    check('питомец пошёл', moved, startX + ' -> ' + (await petOnScreen()).left);
-    check('главный процесс знает про шаг', petState.moving === true);
+    const left = Math.min(...views.map((v) => v.phys.left));
+    const top = Math.min(...views.map((v) => v.phys.top));
+    const right = Math.max(...views.map((v) => v.phys.right));
+    const bottom = Math.max(...views.map((v) => v.phys.bottom));
+    return {
+      left: left, top: top, right: right, bottom: bottom,
+      width: right - left, height: bottom - top,
+      count: views.length, views: views
+    };
+  };
 
-    // Окно не должно расти на шагах: на дробном масштабе Windows (125%)
-    // setPosition копил округление и раздувал окно, питомец уезжал за экран.
-    const sizeA = pet.getBounds();
-    await wait(1500);
-    const sizeB = pet.getBounds();
-    check('окно не растёт при ходьбе',
-      Math.abs(sizeB.width - sizeA.width) <= 1 && Math.abs(sizeB.height - sizeA.height) <= 1,
-      sizeA.width + 'x' + sizeA.height + ' -> ' + sizeB.width + 'x' + sizeB.height);
-    check('окно не уехало за нижний край рабочего стола',
-      sizeB.y + sizeB.height <= workArea.y + workArea.height + 1,
-      'bottom=' + (sizeB.y + sizeB.height) + ' workBottom=' + (workArea.y + workArea.height));
-    check('окно не уехало за боковые края',
-      sizeB.x >= workArea.x && sizeB.x + sizeB.width <= workArea.x + workArea.width + 1,
-      'x=' + sizeB.x + ' w=' + sizeB.width);
+  // Подложка, на которой лежит большая часть питомца (после доводки — его
+  // единственный монитор).
+  const activeView = async () => {
+    const views = (await petViews()).filter((v) => v.shown);
+    if (!views.length) return null;
+    const areaOf = (v) => {
+      const w = v.info.work;
+      const ix = Math.max(0, Math.min(v.phys.right, w.x + w.width) - Math.max(v.phys.left, w.x));
+      const iy = Math.max(0, Math.min(v.phys.bottom, w.y + w.height) - Math.max(v.phys.top, w.y));
+      return ix * iy;
+    };
+    let best = views[0];
+    let bestArea = areaOf(best);
+    for (const v of views.slice(1)) {
+      const area = areaOf(v);
+      if (area > bestArea) {
+        best = v;
+        bestArea = area;
+      }
+    }
+    return best;
+  };
 
-    // Мышь над питомцем: считает сам питомец (elementFromPoint), а не проверка.
-    await pet.webContents.executeJavaScript(`(() => {
-      const box = document.getElementById('pet').getBoundingClientRect();
+  // Выполнить код в подложке, где сейчас виден питомец.
+  const petJs = async (code) => {
+    const view = await activeView();
+    if (!view) throw new Error('питомец нигде не виден');
+    return view.entry.win.webContents.executeJavaScript(code);
+  };
+
+  // Синтетические события мыши/указателя берегутся от настоящей мыши: в
+  // проверке TEST_MOUSE включён в pet.js и события с isTrusted игнорируются.
+  const hoverPet = async () => {
+    const view = await activeView();
+    if (!view) return null;
+    await view.entry.win.webContents.executeJavaScript(`(() => {
+      const box = document.getElementById('pet-body').getBoundingClientRect();
       document.dispatchEvent(new MouseEvent('mousemove', {
         clientX: Math.round(box.left + box.width / 2),
         clientY: Math.round(box.top + box.height / 2),
@@ -674,39 +727,338 @@ async function runPetTest({ app, store, getMain, getPet, petState }) {
       }));
       return true;
     })()`);
+    return view;
+  };
+
+  // Увести курсор в свободный угол каждой подложки: мышь точно вне питомца.
+  const mouseAway = async () => {
+    for (const entry of liveEntries()) {
+      await entry.win.webContents.executeJavaScript(`(() => {
+        const p = document.getElementById('pet').getBoundingClientRect();
+        const points = [[4, 4], [innerWidth - 4, 4], [4, innerHeight - 4], [innerWidth - 4, innerHeight - 4]];
+        for (const point of points) {
+          const x = point[0];
+          const y = point[1];
+          if (x < p.left || x > p.right || y < p.top || y > p.bottom) {
+            document.dispatchEvent(new MouseEvent('mousemove', { clientX: x, clientY: y, bubbles: true }));
+            return true;
+          }
+        }
+        return false;
+      })()`);
+    }
+  };
+
+  // Отправить указатель в подложку entry. screenX/screenY — в DIP её монитора.
+  const sendPointer = async (entry, type, id, sx, sy, extra) => {
+    await entry.win.webContents.executeJavaScript(`(() => {
+      const body = document.getElementById('pet-body');
+      body.dispatchEvent(new PointerEvent('${type}', Object.assign({
+        bubbles: true, cancelable: true, pointerId: ${Number(id)}, pointerType: 'mouse',
+        isPrimary: true, button: 0, buttons: ${type === 'pointerup' ? 0 : 1},
+        clientX: 10, clientY: 10, screenX: ${sx}, screenY: ${sy}
+      }, ${JSON.stringify(extra || {})})));
+      return true;
+    })()`);
+  };
+
+  // Потянуть питомца из подложки originView так, чтобы его левый верхний угол
+  // физически оказался в (targetPhysX, targetPhysY). Кнопка остаётся нажатой —
+  // отпускает dragRelease. Возвращает экранные координаты для отпускания.
+  // Курсор ведём через центр питомца, как настоящая мышь: тогда после отпускания
+  // он действительно над питомцем на той подложке, куда его перетащили.
+  const dragToPhys = async (targetPhysX, targetPhysY, originView) => {
+    const view = originView || await activeView();
+    if (!view) throw new Error('нечего тащить: питомец не виден');
+    const info = view.info;
+    const scale = info.scale || 1;
+    const start = view.phys;
+    const half = (start.width || 0) / 2;
+    const halfCss = half / scale;
+    const toScreen = (physX, physY) => ({
+      x: info.dipWorkX + (physX - info.work.x) / scale,
+      y: info.dipWorkY + (physY - info.work.y) / scale
+    });
+    const base = toScreen(start.left + half, start.top + half);
+    const end = toScreen(targetPhysX + half, targetPhysY + half);
+    const sx = end.x;
+    const sy = end.y;
+    await view.entry.win.webContents.executeJavaScript(`(() => {
+      const body = document.getElementById('pet-body');
+      const ev = (type, x, y, buttons) => new PointerEvent(type, {
+        bubbles: true, cancelable: true, pointerId: 7, pointerType: 'mouse',
+        isPrimary: true, button: 0, buttons: buttons, clientX: ${halfCss}, clientY: ${halfCss},
+        screenX: x, screenY: y
+      });
+      body.dispatchEvent(ev('pointerdown', ${base.x}, ${base.y}, 1));
+      body.dispatchEvent(ev('pointermove', ${sx}, ${sy}, 1));
+      return true;
+    })()`);
+    await wait(180);
+    return {
+      view: view, entry: view.entry, scale: scale, sx: sx, sy: sy,
+      baseSx: base.x, baseSy: base.y, start: start
+    };
+  };
+
+  const dragRelease = async (drag) => {
+    await drag.entry.win.webContents.executeJavaScript(`(() => {
+      const body = document.getElementById('pet-body');
+      body.dispatchEvent(new PointerEvent('pointerup', {
+        bubbles: true, cancelable: true, pointerId: 7, pointerType: 'mouse',
+        isPrimary: true, button: 0, buttons: 0, clientX: 10, clientY: 10,
+        screenX: ${drag.sx}, screenY: ${drag.sy}
+      }));
+      return true;
+    })()`);
+    await wait(520);
+  };
+
+  // Снимок области вокруг питомца и пузыря на той подложке, где питомец виден.
+  const capturePetShot = async (file) => {
+    const view = await activeView();
+    const rect = await view.entry.win.webContents.executeJavaScript(`(() => {
+      const p = document.getElementById('pet').getBoundingClientRect();
+      let left = p.left, top = p.top, right = p.right, bottom = p.bottom;
+      const b = document.getElementById('bubble');
+      if (!b.hidden) {
+        const bb = b.getBoundingClientRect();
+        left = Math.min(left, bb.left);
+        top = Math.min(top, bb.top);
+        right = Math.max(right, bb.right);
+        bottom = Math.max(bottom, bb.bottom);
+      }
+      const pad = 14;
+      left = Math.max(0, Math.floor(left - pad));
+      top = Math.max(0, Math.floor(top - pad));
+      right = Math.min(innerWidth, Math.ceil(right + pad));
+      bottom = Math.min(innerHeight, Math.ceil(bottom + pad));
+      return { x: left, y: top, width: Math.max(1, right - left), height: Math.max(1, bottom - top) };
+    })()`);
+    const image = await view.entry.win.webContents.capturePage(rect);
+    fs.writeFileSync(file, image.toPNG());
+  };
+
+  const readBubble = () => petJs(`(() => {
+    const b = document.getElementById('bubble');
+    const box = b.getBoundingClientRect();
+    const p = document.getElementById('pet').getBoundingClientRect();
+    const close = document.getElementById('bubble-close').getBoundingClientRect();
+    const hit = document.elementFromPoint(
+      Math.round(close.left + close.width / 2),
+      Math.round(close.top + close.height / 2));
+    const rows = document.querySelectorAll('#bubble-list .bubble-msg');
+    return {
+      hidden: b.hidden,
+      name: document.getElementById('bubble-name').textContent,
+      input: !!document.getElementById('bubble-input'),
+      sitting: document.getElementById('pet').classList.contains('is-sitting'),
+      empty: !!document.querySelector('#bubble-list .bubble-empty'),
+      last: rows.length ? rows[rows.length - 1].textContent : '',
+      note: !document.getElementById('bubble-note').hidden,
+      top: Math.round(box.top), bottom: Math.round(box.bottom),
+      left: Math.round(box.left), right: Math.round(box.right),
+      petTop: Math.round(p.top), petBottom: Math.round(p.bottom),
+      w: innerWidth, h: innerHeight,
+      closeHit: !!(hit && hit.closest('#bubble-close'))
+    };
+  })()`);
+
+  const insideWindow = (b) => b.top >= 0 && b.bottom <= b.h && b.left >= 0 && b.right <= b.w;
+
+  try {
+    await wait(1500);
+
+    const main = getMain();
+
+    // Подложки показываются после загрузки страницы: на холодном старте это
+    // может занять больше полутора секунд. Ждём, а не считаем по часам.
+    let overlaysReady = false;
+    for (let i = 0; i < 50 && !overlaysReady; i += 1) {
+      const list = liveEntries();
+      if (list.length && list.every((e) => e.win.isVisible())) overlaysReady = true;
+      else await wait(200);
+    }
+
+    const displays = screen.getAllDisplays();
+    const overlayList = liveEntries();
+    check('подложка создана на каждый монитор',
+      overlaysReady && overlayList.length === displays.length,
+      overlayList.length + ' / ' + displays.length);
+    check('подложки поверх всех окон',
+      overlayList.length > 0 && overlayList.every((e) => e.win.isAlwaysOnTop()));
+    const boundsFit = overlayList.every((entry) => {
+      const display = displays.find((d) => d.id === entry.displayId);
+      if (!display) return false;
+      const b = entry.win.getBounds();
+      return b.x === display.workArea.x && b.y === display.workArea.y &&
+        b.width === display.workArea.width && b.height === display.workArea.height;
+    });
+    check('подложка занимает ровно рабочий стол монитора', boundsFit,
+      JSON.stringify(overlayList.map((e) => ({ id: e.displayId, bounds: e.win.getBounds() }))));
+
+    const initialBounds = boundsSnapshot();
+    const primaryDisplay = screen.getPrimaryDisplay();
+    const primaryEntry = overlayList.find((e) => e.displayId === primaryDisplay.id);
+    const pWork = primaryEntry.info.work; // физический рабочий стол основного монитора
+    const primaryScale = primaryEntry.info.scale;
+    const petSizePhys = 150 * primaryScale; // 150 CSS px на основном мониторе
+    const pArea = primaryDisplay.workArea;
+
+    // ===== Размер и ходьба =====
+    const firstPet = await petOnScreen();
+    check('подложка рисует питомца одного физического размера',
+      firstPet.count === 1 &&
+      Math.abs(firstPet.width - petSizePhys) <= 1 &&
+      Math.abs(firstPet.height - petSizePhys) <= 1,
+      JSON.stringify({ width: firstPet.width, height: firstPet.height, ждали: petSizePhys }));
+
+    const startX = firstPet.left;
+    let moved = false;
+    for (let i = 0; i < 60 && !moved; i += 1) {
+      await wait(200);
+      if (Math.abs((await petOnScreen()).left - startX) > 0.5) moved = true;
+    }
+    check('питомец пошёл', moved, startX + ' -> ' + (await petOnScreen()).left);
+    check('главный процесс знает про шаг', petState.moving === true);
+
+    // Плавность: смотрим, как питомец двигается по кадрам requestAnimationFrame.
+    const walkerView = await activeView();
+    const smooth = await walkerView.entry.win.webContents.executeJavaScript(`new Promise((resolve) => {
+      const el = document.getElementById('pet');
+      const samples = [];
+      const t0 = performance.now();
+      function frame(now) {
+        const box = el.getBoundingClientRect();
+        samples.push([now, box.left]);
+        if (now - t0 < 1200) requestAnimationFrame(frame);
+        else resolve(samples);
+      }
+      requestAnimationFrame(frame);
+    })`);
+    let smoothDist = 0;
+    let movingFrames = 0;
+    let fractional = 0;
+    let maxStep = 0;
+    for (let i = 1; i < smooth.length; i += 1) {
+      const step = Math.abs(smooth[i][1] - smooth[i - 1][1]);
+      smoothDist += step;
+      if (step > 0.001) movingFrames += 1;
+      if (step > maxStep) maxStep = step;
+      if (Math.abs(smooth[i][1] - Math.round(smooth[i][1])) > 0.05) fractional += 1;
+    }
+    const smoothSpan = smooth.length > 1 ? smooth[smooth.length - 1][0] - smooth[0][0] : 0;
+    check('ходьба идёт кадрами requestAnimationFrame',
+      smooth.length >= 30 && smoothSpan >= 600 && smoothSpan <= 1800,
+      'кадров=' + smooth.length + ' мс=' + Math.round(smoothSpan));
+    check('ходьба плавная: дробные шаги без рывков',
+      smoothDist >= 35 && smoothDist <= 110 && movingFrames >= smooth.length * 0.6 &&
+      fractional >= 5 && maxStep <= 6,
+      'путь=' + smoothDist.toFixed(1) + ' макс.шаг=' + maxStep.toFixed(2) +
+      ' сдвигов=' + movingFrames + '/' + smooth.length + ' дробных=' + fractional);
+
+    check('подложки не двигаются и не меняют размер при ходьбе',
+      boundsUnchanged(initialBounds));
+    const walkNow = await petOnScreen();
+    check('во время ходьбы питомец в пределах рабочего стола',
+      walkNow.count === 1 && walkNow.left >= pWork.x - 1 &&
+      walkNow.right <= pWork.x + pWork.width + 1 &&
+      walkNow.top >= pWork.y - 1 && walkNow.bottom <= pWork.y + pWork.height + 1,
+      JSON.stringify({ left: walkNow.left, top: walkNow.top, count: walkNow.count }));
+
+    // Питомец сам заходит под неподвижную мышь: главный раз в 100 мс шлёт
+    // подложкам точку курсора. Питомец должен остановиться, а подложка —
+    // начать принимать клики без движения мыши.
+    const stillView = await activeView();
+    const stillEntry = liveEntries().find((e) => e.displayId === stillView.info.id);
+    const stillPet = await petOnScreen();
+    syncPetMouseAt({
+      x: stillPet.left + stillPet.width / 2,
+      y: stillPet.top + stillPet.height / 2
+    }, false);
+    await wait(300);
+    check('питомец останавливается под неподвижным курсором',
+      petState.hover === true && petState.moving === false && stillEntry.mouseNeed === true,
+      'hover=' + petState.hover + ' moving=' + petState.moving +
+      ' need=' + stillEntry.mouseNeed);
+    const stillAfter = await petOnScreen();
+    check('остановка под неподвижным курсором не отбрасывает питомца назад',
+      stillAfter.count === 1 &&
+      Math.abs(stillAfter.left - stillPet.left) <= 10 &&
+      Math.abs(stillAfter.top - stillPet.top) <= 2,
+      'до=' + stillPet.left + ',' + stillPet.top +
+      ' после=' + stillAfter.left + ',' + stillAfter.top);
+    await mouseAway();
+    await wait(250);
+    check('после ухода неподвижного курсора приём кликов выключается',
+      petState.hover === false && liveEntries().every((e) => !e.mouseNeed),
+      'hover=' + petState.hover + ' need=' + liveEntries().map((e) => e.mouseNeed).join(','));
+
+    // После паузы питомец идёт снова. Открытие пузыря на ходу тоже должно
+    // останавливать его на месте, а не отбрасывать к началу шага.
+    const resumeStart = Date.now();
+    let resumed = false;
+    while (!resumed && Date.now() - resumeStart < 2500) {
+      await wait(100);
+      if (petState.moving) resumed = true;
+    }
+    check('после ухода курсора питомец снова идёт', resumed);
+    const stepStartLeft = resumed ? (await petOnScreen()).left : 0;
+    let farFromStart = false;
+    const farStart = Date.now();
+    while (resumed && !farFromStart && Date.now() - farStart < 3000) {
+      await wait(80);
+      if (Math.abs((await petOnScreen()).left - stepStartLeft) >= 25) farFromStart = true;
+    }
+    check('шаг увёл питомца от места старта', farFromStart);
+    const bubbleBefore = await petOnScreen();
+    await petJs(`document.getElementById('pet').click()`);
+    await wait(300);
+    const bubbleAfter = await petOnScreen();
+    check('пузырь на ходу останавливает питомца без прыжка назад',
+      petState.bubble === true && petState.moving === false &&
+      bubbleAfter.count === 1 &&
+      Math.abs(bubbleAfter.left - bubbleBefore.left) <= 10 &&
+      Math.abs(bubbleAfter.top - bubbleBefore.top) <= 2,
+      'до=' + bubbleBefore.left + ' после=' + bubbleAfter.left +
+      ' moving=' + petState.moving + ' bubble=' + petState.bubble);
+    await petJs(`document.getElementById('bubble-close').click()`);
+    await wait(250);
+
+    // ===== Мышь над питомцем и посадка =====
+    await hoverPet();
     await wait(300);
     check('мышь над питомцем включает приём кликов', petState.hover === true);
 
     const frozenX = (await petOnScreen()).left;
     await wait(1200);
     check('под курсором питомец стоит',
-      (await petOnScreen()).left === frozenX, frozenX + ' -> ' + (await petOnScreen()).left);
+      Math.abs((await petOnScreen()).left - frozenX) <= 0.5,
+      frozenX + ' -> ' + (await petOnScreen()).left);
 
-    // Посадка: шесть секунд без движения. Ждём класс, а не ровно 6.6 с:
-    // под нагрузкой таймер окна может сработать позже.
+    // Посадка: шесть секунд без движения. Ждём класс, а не ровно 6.6 с.
     const sitStart = Date.now();
     let sitting = false;
     while (!sitting && Date.now() - sitStart < 10000) {
       await wait(200);
-      sitting = await pet.webContents.executeJavaScript(
-        `document.getElementById('pet').classList.contains('is-sitting')`);
+      sitting = await petJs(`document.getElementById('pet').classList.contains('is-sitting')`);
     }
     check('после простоя садится', sitting, 'через ' + (Date.now() - sitStart) + ' мс');
 
     // Снимок посадки — чтобы посмотреть глазами, а не по классу.
-    pet.show();
-    pet.focus();
     await wait(300);
     sitPath = path.join(os.tmpdir(), 'keeper_pet_sitting.png');
-    fs.writeFileSync(sitPath, (await pet.webContents.capturePage()).toPNG());
+    await capturePetShot(sitPath);
 
     // Убираем мышь — питомец встаёт и идёт дальше.
     await mouseAway();
     await wait(400);
-    check('без курсора приём кликов выключается', petState.hover === false);
+    check('без курсора приём кликов выключается',
+      petState.hover === false && liveEntries().every((e) => !e.mouseNeed),
+      'hover=' + petState.hover + ' need=' + liveEntries().map((e) => e.mouseNeed).join(','));
 
     // Сколько питомец прошёл за отведённое время: сумма сдвигов, а не разница
-    // концов — у края экрана он разворачивается, и концы могут сойтись.
+    // концов — у края монитора он разворачивается, и концы могут сойтись.
     const walkDistance = async (ms) => {
       let last = (await petOnScreen()).left;
       let total = 0;
@@ -724,207 +1076,127 @@ async function runPetTest({ app, store, getMain, getPet, petState }) {
     check('после паузы идёт дальше', walked >= 30, walked);
 
     // ===== Перетаскивание мышью =====
-    // Сначала наводим мышь на питомца: окно начинает принимать мышь и замирает.
-    await pet.webContents.executeJavaScript(`(() => {
-      const box = document.getElementById('pet-body').getBoundingClientRect();
-      window.__dragPoint = {
-        x: Math.round(box.left + box.width / 2),
-        y: Math.round(box.top + box.height / 2)
-      };
-      document.dispatchEvent(new MouseEvent('mousemove', {
-        clientX: window.__dragPoint.x,
-        clientY: window.__dragPoint.y,
-        bubbles: true
-      }));
-      return true;
-    })()`);
+    await hoverPet();
     await wait(300);
     check('перед перетаскиванием мышь над питомцем', petState.hover === true);
 
-    const dragWork = workArea;
-    const clampX = (v) => Math.min(Math.max(v, dragWork.x),
-      dragWork.x + dragWork.width - 420);
-    const windowHeight = Math.max(500, dragWork.height);
-
-    const dragBefore = pet.getBounds();
+    const dragView = await activeView();
+    const dragEntry = dragView.entry;
+    const dragScale = dragView.info.scale || 1;
     const petBefore = await petOnScreen();
+    const boundsBeforeDrag = boundsSnapshot();
 
-    // Синтетические события указателя: смещение считается по screenX/screenY,
-    // как у настоящей мыши. Короткий сдвиг в 2 px — ещё не перетаскивание.
-    const dragSmall = await pet.webContents.executeJavaScript(`(() => {
-      const body = document.getElementById('pet-body');
-      const pt = window.__dragPoint;
-      const ev = (type, x, y, extra) => new PointerEvent(type, Object.assign({
-        bubbles: true, cancelable: true, pointerId: 7, pointerType: 'mouse',
-        isPrimary: true, button: 0, buttons: 1,
-        clientX: pt.x, clientY: pt.y, screenX: x, screenY: y
-      }, extra || {}));
-      window.__dragEv = ev;
-      body.dispatchEvent(ev('pointerdown', 1000, 1000));
-      body.dispatchEvent(ev('pointermove', 1002, 1001));
-      return document.getElementById('pet').classList.contains('is-dragging');
-    })()`);
+    await sendPointer(dragEntry, 'pointerdown', 7, 1000, 1000);
+    await sendPointer(dragEntry, 'pointermove', 7, 1002, 1001);
     await wait(150);
-    check('короткий сдвиг ещё не тянет', dragSmall === false && petState.dragging === false);
-    check('короткий сдвиг не двигает окно',
-      pet.getBounds().x === dragBefore.x && pet.getBounds().y === dragBefore.y);
+    const dragSmall = await dragEntry.win.webContents.executeJavaScript(
+      `document.getElementById('pet').classList.contains('is-dragging')`);
+    check('короткий сдвиг ещё не тянет',
+      dragSmall === false && petState.dragging === false);
+    check('короткий сдвиг не двигает питомца и подложки',
+      boundsUnchanged(initialBounds) &&
+      Math.abs((await petOnScreen()).left - petBefore.left) <= 1 &&
+      Math.abs((await petOnScreen()).top - petBefore.top) <= 1);
 
-    // Сдвиг на 120 влево и 90 вверх: окно едет за курсором.
-    const dragBig = await pet.webContents.executeJavaScript(`(() => {
-      const body = document.getElementById('pet-body');
-      body.dispatchEvent(window.__dragEv('pointermove', 880, 910));
-      return document.getElementById('pet').classList.contains('is-dragging');
-    })()`);
+    // Сдвиг на 120 влево и 90 вверх в DIP подложки; в физических пикселях это
+    // умножается на масштаб её монитора.
+    const bigDx = 880 - 1000;
+    const bigDy = 910 - 1000;
+    await sendPointer(dragEntry, 'pointermove', 7, 880, 910);
     await wait(200);
-    const dragMid = pet.getBounds();
+    const dragBig = await dragEntry.win.webContents.executeJavaScript(
+      `document.getElementById('pet').classList.contains('is-dragging')`);
     check('сдвиг дальше порога начинает перетаскивание',
       dragBig === true && petState.dragging === true);
-    // У правого края окно уже упирается: первые пиксели хода питомца уходят
-    // на сдвиг внутри окна, поэтому окно проходит от 96 до 120 из 120 пикселей.
-    const winDx = dragBefore.x - dragMid.x;
-    check('окно едет за курсором по горизонтали',
-      winDx >= 96 && winDx <= 120,
-      dragBefore.x + ' -> ' + dragMid.x + ' (сдвиг окна ' + winDx + ')');
-    // Окно — колонна на всю высоту: по вертикали оно стоит на месте, питомец
-    // едет внутри него. Поэтому скачка раскладки на середине экрана нет.
-    check('окно по вертикали стоит на месте при перетаскивании',
-      dragMid.y === dragWork.y && dragBefore.y === dragWork.y,
-      dragBefore.y + ' -> ' + dragMid.y + ' (рабочий стол ' + dragWork.y + ')');
-    check('при перетаскивании окно того же размера',
-      Math.abs(dragMid.width - 420) <= 1 && Math.abs(dragMid.height - windowHeight) <= 1,
-      dragMid.width + 'x' + dragMid.height + ' (ждали 420x' + windowHeight + ')');
-
-    // Главное: едет сам питомец, а не только окно.
     const petMid = await petOnScreen();
     check('питомец едет за курсором',
-      petMid.left === petBefore.left - 120 && petMid.top === petBefore.top - 90,
-      JSON.stringify(petBefore) + ' -> ' + JSON.stringify(petMid));
+      Math.abs(petMid.left - (petBefore.left + bigDx * dragScale)) <= 1.5 &&
+      Math.abs(petMid.top - (petBefore.top + bigDy * dragScale)) <= 1.5,
+      JSON.stringify({ left: petMid.left, top: petMid.top }) + ' ждали ' +
+      JSON.stringify({ left: petBefore.left + bigDx * dragScale, top: petBefore.top + bigDy * dragScale }));
+    check('подложки не двигаются при перетаскивании',
+      boundsUnchanged(initialBounds) && boundsUnchanged(boundsBeforeDrag));
+    check('при перетаскивании питомец того же размера',
+      Math.abs(petMid.width - petSizePhys) <= 1 && Math.abs(petMid.height - petSizePhys) <= 1,
+      petMid.width + 'x' + petMid.height);
 
     // Второй указатель во время перетаскивания не сбивает состояние.
-    const secondPointer = await pet.webContents.executeJavaScript(`(() => {
-      const body = document.getElementById('pet-body');
-      const pt = window.__dragPoint;
-      const ev = (type, id, x, y, extra) => new PointerEvent(type, Object.assign({
-        bubbles: true, cancelable: true, pointerId: id, pointerType: 'touch',
-        isPrimary: true, button: 0, buttons: 1,
-        clientX: pt.x, clientY: pt.y, screenX: x, screenY: y
-      }, extra || {}));
-      body.dispatchEvent(ev('pointerdown', 8, 900, 900));
-      body.dispatchEvent(ev('pointermove', 8, 100, 100));
-      body.dispatchEvent(ev('pointerup', 8, 100, 100, { buttons: 0 }));
-      return document.getElementById('pet').classList.contains('is-dragging');
-    })()`);
+    const beforeSecond = await petOnScreen();
+    await sendPointer(dragEntry, 'pointerdown', 8, 900, 900, { pointerType: 'touch' });
+    await sendPointer(dragEntry, 'pointermove', 8, 100, 100, { pointerType: 'touch' });
+    await sendPointer(dragEntry, 'pointerup', 8, 100, 100, { pointerType: 'touch', buttons: 0 });
     await wait(150);
-    const afterSecond = pet.getBounds();
+    const afterSecond = await petOnScreen();
     check('второй указатель не сбивает перетаскивание',
-      secondPointer === true && petState.dragging === true &&
-      afterSecond.x === dragMid.x && afterSecond.y === dragMid.y,
-      'dragging=' + petState.dragging + ' ' + JSON.stringify(afterSecond));
+      petState.dragging === true &&
+      Math.abs(afterSecond.left - beforeSecond.left) <= 0.5 &&
+      Math.abs(afterSecond.top - beforeSecond.top) <= 0.5,
+      JSON.stringify(beforeSecond) + ' -> ' + JSON.stringify(afterSecond));
 
-    await pet.webContents.executeJavaScript(`(() => {
-      const body = document.getElementById('pet-body');
-      body.dispatchEvent(window.__dragEv('pointerup', 880, 910, { buttons: 0 }));
-      return true;
-    })()`);
+    await sendPointer(dragEntry, 'pointerup', 7, 880, 910);
     await wait(200);
     check('после отпускания перетаскивание завершено',
       petState.dragging === false && petState.dragStart === null);
-    const dragAfter = pet.getBounds();
-    check('после отпускания окно осталось на месте',
-      dragAfter.x === dragMid.x && dragAfter.y === dragMid.y,
-      dragMid.x + ',' + dragMid.y + ' -> ' + dragAfter.x + ',' + dragAfter.y);
+    const petAfterRelease = await petOnScreen();
+    check('после отпускания питомец остался на месте',
+      Math.abs(petAfterRelease.left - petMid.left) <= 1 &&
+      Math.abs(petAfterRelease.top - petMid.top) <= 1);
 
     // Отпущенная мышь порождает click — он не должен открывать пузырь.
-    await pet.webContents.executeJavaScript(`document.getElementById('pet').click()`);
+    await petJs(`document.getElementById('pet').click()`);
     await wait(400);
-    const hiddenAfterDrag = await pet.webContents.executeJavaScript(
-      `document.getElementById('bubble').hidden`);
+    const hiddenAfterDrag = await petJs(`document.getElementById('bubble').hidden`);
     check('клик сразу после перетаскивания не открывает пузырь',
       hiddenAfterDrag === true && petState.bubble === false);
 
     // Следующий обычный клик снова работает.
-    await pet.webContents.executeJavaScript(`document.getElementById('pet').click()`);
+    await petJs(`document.getElementById('pet').click()`);
     await wait(400);
     check('следующий клик открывает пузырь', petState.bubble === true);
-    await pet.webContents.executeJavaScript(`document.getElementById('bubble-close').click()`);
+    await petJs(`document.getElementById('bubble-close').click()`);
     await wait(300);
 
-    // У краёв экрана окно упирается и не уезжает за рабочий стол.
-    await pet.webContents.executeJavaScript(`(() => {
-      const body = document.getElementById('pet-body');
-      const ev = window.__dragEv;
-      body.dispatchEvent(ev('pointerdown', 500, 500));
-      body.dispatchEvent(ev('pointermove', 50000, 50000));
-      return true;
-    })()`);
-    await wait(200);
-    const edgeBR = pet.getBounds();
+    // У краёв рабочего стола питомец упирается, а подложки стоят на месте.
+    const dragBR = await dragToPhys(pWork.x + pWork.width - petSizePhys,
+      pWork.y + pWork.height - petSizePhys);
     const petBR = await petOnScreen();
-    check('окно не уезжает за правый нижний край',
-      edgeBR.x === dragWork.x + dragWork.width - 420 &&
-      edgeBR.y === dragWork.y,
-      JSON.stringify(edgeBR));
     check('питомца можно дотащить до правого края',
-      Math.abs(petBR.right - (dragWork.x + dragWork.width)) <= 1, JSON.stringify(petBR));
+      Math.abs(petBR.right - (pWork.x + pWork.width)) <= 1,
+      JSON.stringify(petBR));
     check('питомца можно дотащить до нижнего края',
-      Math.abs(petBR.bottom - (dragWork.y + dragWork.height)) <= 1, JSON.stringify(petBR));
+      Math.abs(petBR.bottom - (pWork.y + pWork.height)) <= 1,
+      JSON.stringify(petBR));
+    check('подложки не меняют размер и место у края',
+      boundsUnchanged(initialBounds));
 
-    // Тянем ровно до левого верхнего угла основного монитора, а не за него:
-    // за его пределами уже второй монитор, и питомец ушёл бы туда. Смещение
-    // считается от точки нажатия (dragStart — в физических пикселях), а не
-    // от текущего положения: питомец мог успеть пройти пару пикселей.
-    const primaryScale = screen.getPrimaryDisplay().scaleFactor;
-    const edgeDragStart = petState.dragStart;
-    const toLeftTopX = 500 - (edgeDragStart.x / primaryScale - dragWork.x);
-    const toLeftTopY = 500 - (edgeDragStart.y / primaryScale - dragWork.y);
-    await pet.webContents.executeJavaScript(`(() => {
-      const body = document.getElementById('pet-body');
-      body.dispatchEvent(window.__dragEv('pointermove', ${toLeftTopX}, ${toLeftTopY}));
-      return true;
-    })()`);
+    // Тянем ровно до левого верхнего угла основного монитора.
+    const tlSx = dragBR.baseSx + (pWork.x - dragBR.start.left) / dragBR.scale;
+    const tlSy = dragBR.baseSy + (pWork.y - dragBR.start.top) / dragBR.scale;
+    await sendPointer(dragBR.entry, 'pointermove', 7, tlSx, tlSy);
     await wait(200);
-    const edgeTL = pet.getBounds();
     const petTL = await petOnScreen();
-    // У левого края окно целиком остаётся на основном мониторе: заходить на
-    // соседний монитор нельзя — Windows выбирает масштаб окна по его
-    // DIP-координате, и окно с отрицательным x переезжает на левый монитор с
-    // другим масштабом. Питомец при этом всё равно у самого края (едет внутри
-    // окна).
-    check('окно у левого края остаётся на основном мониторе',
-      edgeTL.x === dragWork.x && edgeTL.y === dragWork.y &&
-      edgeTL.height === dragWork.height,
-      JSON.stringify(edgeTL));
     check('питомца можно дотащить до левого края',
-      Math.abs(petTL.left - dragWork.x) <= 1, JSON.stringify(petTL));
+      petTL.count === 1 && petTL.views[0].info.id === primaryDisplay.id &&
+      Math.abs(petTL.left - pWork.x) <= 1, JSON.stringify(petTL));
     check('питомца можно дотащить до верхнего края',
-      Math.abs(petTL.top - dragWork.y) <= 1, JSON.stringify(petTL));
-    const virtualLeftDip = Math.min(
-      ...screen.getAllDisplays().map((d) => d.workArea.x));
-    check('окно у левого края не выходит за виртуальный стол и правый нижний край',
-      edgeTL.x >= virtualLeftDip && edgeTL.y >= dragWork.y &&
-      edgeTL.x + edgeTL.width <= dragWork.x + dragWork.width + 1 &&
-      edgeTL.y + edgeTL.height <= dragWork.y + dragWork.height + 1,
-      JSON.stringify(edgeTL) + ' work=' + JSON.stringify(dragWork));
+      Math.abs(petTL.top - pWork.y) <= 1, JSON.stringify(petTL));
+    check('подложки не меняются у левого верхнего угла',
+      boundsUnchanged(initialBounds));
 
-    await pet.webContents.executeJavaScript(`(() => {
-      const body = document.getElementById('pet-body');
-      body.dispatchEvent(window.__dragEv('pointerup', ${toLeftTopX}, ${toLeftTopY}, { buttons: 0 }));
-      return true;
-    })()`);
-    await wait(200);
-    // Браузер после отпускания мыши присылает click — пузырь не должен открыться.
-    await pet.webContents.executeJavaScript(`document.getElementById('pet').click()`);
+    dragBR.sx = tlSx;
+    dragBR.sy = tlSy;
+    await dragRelease(dragBR);
+
+    await petJs(`document.getElementById('pet').click()`);
     await wait(300);
-    const hiddenAfterEdgeDrag = await pet.webContents.executeJavaScript(
-      `document.getElementById('bubble').hidden`);
+    const hiddenAfterEdgeDrag = await petJs(`document.getElementById('bubble').hidden`);
     check('после перетаскивания к краю click не открывает пузырь',
-      hiddenAfterEdgeDrag === true && petState.bubble === false);
+      hiddenAfterEdgeDrag === true && petState.bubble === false,
+      'hidden=' + hiddenAfterEdgeDrag + ' bubble=' + petState.bubble);
 
     // Снимок: питомец в перетащенном месте, а не в привычном углу.
-    pet.show();
-    await wait(250);
     dragPath = path.join(os.tmpdir(), 'keeper_pet_dragged.png');
-    fs.writeFileSync(dragPath, (await pet.webContents.capturePage()).toPNG());
+    await capturePetShot(dragPath);
 
     // Убираем мышь: питомец идёт дальше на той высоте, куда его положили.
     await mouseAway();
@@ -935,51 +1207,32 @@ async function runPetTest({ app, store, getMain, getPet, petState }) {
     const dragWalkPet = await petOnScreen();
     check('после перетаскивания питомец снова ходит', dragWalkMoved >= 30, dragWalkMoved);
     check('ходит на той высоте, куда его положили',
-      dragWalkPet.top === dragWalkStart.top,
+      Math.abs(dragWalkPet.top - dragWalkStart.top) <= 1,
       dragWalkPet.top + ' / ' + dragWalkStart.top);
-    const dragWalk = pet.getBounds();
-    check('окно не выросло после перетаскивания',
-      Math.abs(dragWalk.width - 420) <= 1 && Math.abs(dragWalk.height - windowHeight) <= 1,
-      dragWalk.width + 'x' + dragWalk.height);
+    check('подложки не меняются во время ходьбы после перетаскивания',
+      boundsUnchanged(initialBounds));
 
-    // Клик по питомцу открывает пузырь.
-    await pet.webContents.executeJavaScript(
-      `document.getElementById('pet').click()`);
+    // ===== Пузырь: открытие, закрытие, раскладка =====
+    await petJs(`document.getElementById('pet').click()`);
     await wait(600);
-
-    const bubble = await pet.webContents.executeJavaScript(`(() => {
-      const box = document.getElementById('bubble').getBoundingClientRect();
-      const close = document.getElementById('bubble-close').getBoundingClientRect();
-      const hit = document.elementFromPoint(
-        Math.round(close.left + close.width / 2),
-        Math.round(close.top + close.height / 2));
-      return {
-        hidden: document.getElementById('bubble').hidden,
-        name: document.getElementById('bubble-name').textContent,
-        sitting: document.getElementById('pet').classList.contains('is-sitting'),
-        input: !!document.getElementById('bubble-input'),
-        top: Math.round(box.top), bottom: Math.round(box.bottom),
-        left: Math.round(box.left), right: Math.round(box.right),
-        w: innerWidth, h: innerHeight,
-        closeHit: !!(hit && hit.closest('#bubble-close'))
-      };
-    })()`);
+    const bubble = await readBubble();
 
     check('клик открывает пузырь', bubble.hidden === false);
     check('в пузыре имя питомца', bubble.name.length > 0, bubble.name);
     check('в пузыре есть поле ввода', bubble.input);
     check('при пузыре не сидит', bubble.sitting === false);
     check('главный процесс знает про пузырь', petState.bubble === true);
-
-    // Пузырь должен целиком помещаться в окне: иначе шапка и крестик срезаны.
-    const insideWindow = (b) => b.top >= 0 && b.bottom <= b.h && b.left >= 0 && b.right <= b.w;
     check('пузырь целиком в окне', insideWindow(bubble),
       'top=' + bubble.top + ' bottom=' + bubble.bottom + ' h=' + bubble.h);
     check('крестик доступен для клика', bubble.closeHit);
+    check('у верхнего края пузырь открывается под питомцем',
+      bubble.top >= bubble.petBottom, JSON.stringify(bubble));
+    check('пузырь не вылезает за боковые края окна',
+      bubble.left >= 0 && bubble.right <= bubble.w, JSON.stringify(bubble));
 
     // Повторный клик по питомцу закрывает пузырь, а не закрывает и тут же
     // открывает заново: mousedown по питомцу пузырь не трогает, решает click.
-    const toggleClose = await pet.webContents.executeJavaScript(`(() => {
+    const toggleClose = await petJs(`(() => {
       const body = document.getElementById('pet-body');
       body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
       body.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
@@ -990,93 +1243,66 @@ async function runPetTest({ app, store, getMain, getPet, petState }) {
     check('повторный клик по питомцу закрывает пузырь',
       toggleClose.hidden === true && petState.bubble === false, JSON.stringify(toggleClose));
 
-    // Открываем снова для следующих проверок раскладки.
-    await pet.webContents.executeJavaScript(`document.getElementById('pet').click()`);
+    await petJs(`document.getElementById('pet').click()`);
     await wait(400);
-    const reopened = await pet.webContents.executeJavaScript(
-      `document.getElementById('bubble').hidden === false`);
+    const reopened = await petJs(`document.getElementById('bubble').hidden === false`);
     check('пузырь снова открывается кликом по питомцу',
       reopened === true && petState.bubble === true);
-
-    // Питомец стоит у верхнего края: пузырь должен открыться под ним,
-    // а не обрезаться сверху.
-    const bubblePet = await pet.webContents.executeJavaScript(`(() => {
-      const b = document.getElementById('bubble').getBoundingClientRect();
-      const p = document.getElementById('pet').getBoundingClientRect();
-      return {
-        bubbleTop: Math.round(b.top), bubbleLeft: Math.round(b.left),
-        bubbleRight: Math.round(b.right), petTop: Math.round(p.top),
-        petBottom: Math.round(p.bottom), w: innerWidth
-      };
-    })()`);
-    check('у верхнего края пузырь открывается под питомцем',
-      bubblePet.bubbleTop >= bubblePet.petBottom, JSON.stringify(bubblePet));
-    check('пузырь не вылезает за боковые края окна',
-      bubblePet.bubbleLeft >= 0 && bubblePet.bubbleRight <= bubblePet.w,
-      JSON.stringify(bubblePet));
+    await petJs(`document.getElementById('bubble-close').click()`);
+    await wait(250);
 
     // Когда питомец в нижней части экрана, пузырь встаёт сверху, и над
-    // питомцем ровно 20 px: пузырь — ребёнок питомца, его низ отсчитывается
-    // от питомца, а не от низа окна.
-    const lowerTop = windowHeight - 260;
-    const gapBubble = await pet.webContents.executeJavaScript(`(() => {
-      window.applyLayout({ left: 246, top: ${lowerTop} });
+    // питомцем ровно 20 px. Кладём питомца перетаскиванием вниз.
+    const lowerX = pWork.x + 400 * primaryScale;
+    const lowerY = pWork.y + pWork.height - petSizePhys;
+    const lowerDrag = await dragToPhys(lowerX, lowerY);
+    await dragRelease(lowerDrag);
+    await petJs(`document.getElementById('pet').click()`); // клик после броска — проглатывается
+    await wait(250);
+    await petJs(`document.getElementById('pet').click()`);
+    await wait(500);
+    const gapBubble = await petJs(`(() => {
       const b = document.getElementById('bubble').getBoundingClientRect();
       const p = document.getElementById('pet').getBoundingClientRect();
       return {
         gap: Math.round(p.top - b.bottom), bubbleTop: Math.round(b.top),
         petTop: Math.round(p.top), left: Math.round(b.left),
-        right: Math.round(b.right), w: innerWidth
+        right: Math.round(b.right), w: innerWidth, h: innerHeight,
+        hidden: document.getElementById('bubble').hidden
       };
     })()`);
     check('сверху пузырь стоит над питомцем с зазором 20 px',
-      gapBubble.gap === 20 && gapBubble.bubbleTop >= 0 &&
+      gapBubble.hidden === false && gapBubble.gap === 20 && gapBubble.bubbleTop >= 0 &&
       gapBubble.left >= 0 && gapBubble.right <= gapBubble.w,
       JSON.stringify(gapBubble));
-    // Вернуть питомца туда, где он на самом деле (главный процесс не двигался).
-    await pet.webContents.executeJavaScript(
-      `window.keeper.petLayout().then((layout) => window.applyLayout(layout))`);
 
     // Пустая история: пузырь всё равно раскладывается, а не остаётся над
     // питомцем по умолчанию и не уезжает за окно.
     const savedAll = store.load();
     store.save(Object.assign({}, savedAll, { messages: [] }));
-    await pet.webContents.executeJavaScript(`document.getElementById('bubble-close').click()`);
+    await petJs(`document.getElementById('bubble-close').click()`);
     await wait(250);
-    await pet.webContents.executeJavaScript(`document.getElementById('pet').click()`);
+    await petJs(`document.getElementById('pet').click()`);
     await wait(500);
-    const emptyBubble = await pet.webContents.executeJavaScript(`(() => {
-      const b = document.getElementById('bubble').getBoundingClientRect();
-      const p = document.getElementById('pet').getBoundingClientRect();
-      const close = document.getElementById('bubble-close').getBoundingClientRect();
-      const hit = document.elementFromPoint(
-        Math.round(close.left + close.width / 2),
-        Math.round(close.top + close.height / 2));
-      return {
-        empty: !!document.querySelector('#bubble-list .bubble-empty'),
-        top: Math.round(b.top), bottom: Math.round(b.bottom),
-        left: Math.round(b.left), right: Math.round(b.right),
-        petBottom: Math.round(p.bottom), w: innerWidth, h: innerHeight,
-        closeHit: !!(hit && hit.closest('#bubble-close'))
-      };
-    })()`);
-    check('с пустой историей пузырь под питомцем',
-      emptyBubble.empty && emptyBubble.top >= emptyBubble.petBottom,
+    const emptyBubble = await readBubble();
+    check('с пустой историей пузырь показан и над питомцем',
+      emptyBubble.empty && emptyBubble.hidden === false &&
+      emptyBubble.bottom <= emptyBubble.petTop,
       JSON.stringify(emptyBubble));
     check('с пустой историей пузырь целиком в окне', insideWindow(emptyBubble),
       JSON.stringify(emptyBubble));
     check('с пустой историей крестик доступен для клика', emptyBubble.closeHit);
-    await pet.webContents.executeJavaScript(`document.getElementById('bubble-close').click()`);
+    await petJs(`document.getElementById('bubble-close').click()`);
     await wait(250);
     store.save(savedAll);
-    await pet.webContents.executeJavaScript(`document.getElementById('pet').click()`);
+    await petJs(`document.getElementById('pet').click()`);
     await wait(500);
 
-    // Сообщение из пузыря уходит в ту же историю, что и в главном окне.
+    // ===== Сообщения из пузыря =====
     const before = store.load();
     initialMessages = before.messages.length;
 
-    await pet.webContents.executeJavaScript(`(() => {
+    await petJs(`(() => {
       document.getElementById('bubble-input').value = '${TEST_FROM_BUBBLE}';
       document.getElementById('bubble-form').dispatchEvent(
         new Event('submit', { bubbles: true, cancelable: true }));
@@ -1087,21 +1313,10 @@ async function runPetTest({ app, store, getMain, getPet, petState }) {
     const after = store.load();
     const last = after.messages[after.messages.length - 1];
     check('сообщение записано на диск',
-      after.messages.length === initialMessages + 1 &&
-      last.text === TEST_FROM_BUBBLE,
+      after.messages.length === initialMessages + 1 && last.text === TEST_FROM_BUBBLE,
       after.messages.length + ' / ' + initialMessages);
 
-    const shown = await pet.webContents.executeJavaScript(`(() => {
-      const rows = document.querySelectorAll('#bubble-list .bubble-msg');
-      const box = document.getElementById('bubble').getBoundingClientRect();
-      return {
-        last: rows.length ? rows[rows.length - 1].textContent : '',
-        note: !document.getElementById('bubble-note').hidden,
-        top: Math.round(box.top), bottom: Math.round(box.bottom),
-        left: Math.round(box.left), right: Math.round(box.right),
-        w: innerWidth, h: innerHeight
-      };
-    })()`);
+    const shown = await readBubble();
     check('сообщение видно в пузыре',
       shown.last.indexOf(TEST_FROM_BUBBLE) !== -1, shown.last);
     check('сказано, что ответов пока нет', shown.note);
@@ -1110,7 +1325,7 @@ async function runPetTest({ app, store, getMain, getPet, petState }) {
 
     // Двойное нажатие «отправить» не должно записать сообщение дважды.
     const beforeDouble = store.load().messages.length;
-    await pet.webContents.executeJavaScript(`(() => {
+    await petJs(`(() => {
       document.getElementById('bubble-input').value = '${TEST_DOUBLE}';
       const form = document.getElementById('bubble-form');
       form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
@@ -1123,17 +1338,15 @@ async function runPetTest({ app, store, getMain, getPet, petState }) {
       afterDouble.messages.length === beforeDouble + 1,
       afterDouble.messages.length + ' / ' + (beforeDouble + 1));
 
-    pet.show();
-    pet.focus();
-    await wait(400);
+    await wait(300);
     shotPath = path.join(os.tmpdir(), 'keeper_pet_bubble.png');
-    fs.writeFileSync(shotPath, (await pet.webContents.capturePage()).toPNG());
+    await capturePetShot(shotPath);
 
     // Сбой записи: текст не теряется, ошибка видна, мусор не остаётся.
     const dataFile = store.file();
     const backup = dataFile + '.petbak';
     fs.renameSync(dataFile, backup);
-    await pet.webContents.executeJavaScript(`(() => {
+    await petJs(`(() => {
       document.getElementById('bubble-input').value = 'Без файла данных';
       document.getElementById('bubble-form').dispatchEvent(
         new Event('submit', { bubbles: true, cancelable: true }));
@@ -1141,7 +1354,7 @@ async function runPetTest({ app, store, getMain, getPet, petState }) {
     })()`);
     await wait(700);
 
-    const errState = await pet.webContents.executeJavaScript(`(() => ({
+    const errState = await petJs(`(() => ({
       error: !document.getElementById('bubble-error').hidden,
       text: document.getElementById('bubble-input').value,
       note: !document.getElementById('bubble-note').hidden
@@ -1153,7 +1366,7 @@ async function runPetTest({ app, store, getMain, getPet, petState }) {
     check('временный файл убран', !fs.existsSync(dataFile + '.tmp'));
 
     // Длинная ошибка не должна выталкивать пузырь за окно и прятать крестик.
-    const errGeom = await pet.webContents.executeJavaScript(`(() => {
+    const errGeom = await petJs(`(() => {
       const box = document.getElementById('bubble-error');
       box.textContent = 'Не записалось: ' + 'очень длинная ошибка '.repeat(30) +
         '. Текст остался в поле.';
@@ -1173,7 +1386,7 @@ async function runPetTest({ app, store, getMain, getPet, petState }) {
     check('крестик доступен и при длинной ошибке', errGeom.closeHit);
 
     fs.renameSync(backup, dataFile);
-    await pet.webContents.executeJavaScript(`(() => {
+    await petJs(`(() => {
       document.getElementById('bubble-input').value = '';
       const box = document.getElementById('bubble-error');
       box.textContent = '';
@@ -1181,18 +1394,19 @@ async function runPetTest({ app, store, getMain, getPet, petState }) {
       return true;
     })()`);
 
-    // Курсор ушёл, пока пузырь был открыт; закрываем Esc — окно должно
+    // Курсор ушёл, пока пузырь был открыт; закрываем Esc — подложка должна
     // снова пропускать клики, а не «залипнуть» на приёме мыши.
     await mouseAway();
-    await pet.webContents.executeJavaScript(
+    await petJs(
       `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
     await wait(400);
     check('Esc закрывает пузырь', petState.bubble === false);
-    check('после закрытия пузыря окно снова пропускает клики',
-      petState.hover === false);
+    check('после закрытия пузыря подложка снова пропускает клики',
+      petState.hover === false && liveEntries().every((e) => !e.mouseNeed),
+      'hover=' + petState.hover + ' need=' + liveEntries().map((e) => e.mouseNeed).join(','));
 
-    // Гонка задержки 400 мс: сообщение из главного окна и сразу из пузыря.
-    await pet.webContents.executeJavaScript(`document.getElementById('pet').click()`);
+    // ===== Гонка записей =====
+    await petJs(`document.getElementById('pet').click()`);
     await wait(500);
 
     const beforeRace = store.load().messages.length;
@@ -1202,7 +1416,7 @@ async function runPetTest({ app, store, getMain, getPet, petState }) {
       return true;
     })()`);
     await wait(120);
-    await pet.webContents.executeJavaScript(`(() => {
+    await petJs(`(() => {
       document.getElementById('bubble-input').value = '${TEST_RACE_PET}';
       document.getElementById('bubble-form').dispatchEvent(
         new Event('submit', { bubbles: true, cancelable: true }));
@@ -1227,8 +1441,7 @@ async function runPetTest({ app, store, getMain, getPet, petState }) {
     // «Открыть полностью» показывает главное окно на разговоре.
     main.hide();
     await wait(300);
-    await pet.webContents.executeJavaScript(
-      `document.getElementById('bubble-open').click()`);
+    await petJs(`document.getElementById('bubble-open').click()`);
     await wait(800);
 
     check('«Открыть полностью» показывает окно', main.isVisible());
@@ -1236,8 +1449,7 @@ async function runPetTest({ app, store, getMain, getPet, petState }) {
       `document.querySelector('.screen.active').id`);
     check('открылся разговор', screenId === 'screen-chat', screenId);
 
-    const bubbleHidden = await pet.webContents.executeJavaScript(
-      `document.getElementById('bubble').hidden`);
+    const bubbleHidden = await petJs(`document.getElementById('bubble').hidden`);
     check('пузырь закрылся', bubbleHidden === true);
 
     // Правка записи не должна теряться, если питомец записал сообщение,
@@ -1250,9 +1462,9 @@ async function runPetTest({ app, store, getMain, getPet, petState }) {
     })()`);
     await wait(400);
 
-    await pet.webContents.executeJavaScript(`document.getElementById('pet').click()`);
+    await petJs(`document.getElementById('pet').click()`);
     await wait(500);
-    await pet.webContents.executeJavaScript(`(() => {
+    await petJs(`(() => {
       document.getElementById('bubble-input').value = '${TEST_EDIT_PET}';
       document.getElementById('bubble-form').dispatchEvent(
         new Event('submit', { bubbles: true, cancelable: true }));
@@ -1290,91 +1502,70 @@ async function runPetTest({ app, store, getMain, getPet, petState }) {
       `document.querySelectorAll('#record-editor .record-form').length === 0`);
     check('форма правки закрылась', formClosed);
 
-    // Регресс: перетаскивание через середину экрана по высоте. Раньше на
-    // середине окно скачком переставлялось на 316 px, и питомец на мгновение
-    // оказывался в двух местах. Теперь окно-колонна по вертикали не двигается
-    // вовсе: питомец едет внутри него, а окно и питомец не переставляются
-    // одновременно — двойнику взяться неоткуда.
-    // Навести мышь на питомца, чтобы он остановился и не убежал между замерами.
-    await pet.webContents.executeJavaScript(`(() => {
-      const box = document.getElementById('pet-body').getBoundingClientRect();
-      document.dispatchEvent(new MouseEvent('mousemove', {
-        clientX: Math.round(box.left + box.width / 2),
-        clientY: Math.round(box.top + box.height / 2),
-        bubbles: true
-      }));
-      return true;
-    })()`);
-    await wait(200);
+    // Регресс: перетаскивание через середину экрана по высоте с открытым
+    // пузырём. Подложки стоят на месте, питомец едет внутри них дробными
+    // пикселями — скачков, двойника и сдвига окон быть не должно.
     check('перед перетаскиванием через середину пузырь открыт', petState.bubble === true);
-    const crossStart = await petOnScreen();
-    const crossMax = dragWork.height - 150;
-    const crossSteps = [200, 350, 500, crossMax, 300, 0];
-    const clampTop = (v) => Math.round(Math.min(Math.max(v, 0), crossMax));
-    const crossLog = [];
-    await pet.webContents.executeJavaScript(`(() => {
-      const body = document.getElementById('pet-body');
-      const pt = window.__dragPoint;
-      const ev = (type, x, y, extra) => new PointerEvent(type, Object.assign({
-        bubbles: true, cancelable: true, pointerId: 9, pointerType: 'mouse',
-        isPrimary: true, button: 0, buttons: 1,
-        clientX: pt.x, clientY: pt.y, screenX: x, screenY: y
-      }, extra || {}));
-      window.__crossEv = ev;
-      body.dispatchEvent(ev('pointerdown', 4000, 4000));
-      return true;
-    })()`);
+    const midView = await activeView();
+    const midEntry = midView.entry;
+    const midScale = midView.info.scale || 1;
+    const midStart = await petOnScreen();
+    const midMaxTop = pWork.y + pWork.height - petSizePhys;
+    const clampTop = (v) => Math.min(Math.max(v, pWork.y), midMaxTop);
+    const midOffsets = [-200, -500, -700, -300, 0, 200];
+    const midLog = [];
+    await sendPointer(midEntry, 'pointerdown', 9, 4000, 4000);
     await wait(60);
-    for (const step of crossSteps) {
-      await pet.webContents.executeJavaScript(`(() => {
-        document.getElementById('pet-body').dispatchEvent(
-          window.__crossEv('pointermove', 4000, ${4000 + step}));
-        return true;
-      })()`);
-      await wait(60);
-      crossLog.push({
-        step: step,
-        windowY: pet.getBounds().y,
-        pet: await petOnScreen()
+    for (const offset of midOffsets) {
+      const sx = 4000;
+      const sy = 4000 + offset / midScale;
+      await sendPointer(midEntry, 'pointermove', 9, sx, sy);
+      await wait(80);
+      const now = await petOnScreen();
+      const raw = await readView(midEntry);
+      midLog.push({
+        offset: offset, sx: sx, sy: sy, pet: now,
+        bubbleHidden: raw.raw.bubbleHidden,
+        boundsOk: boundsUnchanged(initialBounds)
       });
     }
-    await pet.webContents.executeJavaScript(`(() => {
-      document.getElementById('pet-body').dispatchEvent(
-        window.__crossEv('pointerup', 4000, ${4000 + crossSteps[crossSteps.length - 1]}, { buttons: 0 }));
-      return true;
-    })()`);
+    const lastMid = midLog[midLog.length - 1];
+    await sendPointer(midEntry, 'pointerup', 9, lastMid.sx, lastMid.sy);
     await wait(150);
-    const crossEnd = await petOnScreen();
+    const midEnd = await petOnScreen();
     await mouseAway();
     await wait(150);
-    const crossBubbleHidden = await pet.webContents.executeJavaScript(
-      `document.getElementById('bubble').hidden`);
+
     check('перетаскивание с открытым пузырём закрывает пузырь',
-      petState.bubble === false && crossBubbleHidden === true,
-      'bubble=' + petState.bubble + ' hidden=' + crossBubbleHidden);
-    check('через середину экрана окно ни разу не сдвинулось по вертикали',
-      crossLog.every((row) => row.windowY === dragWork.y),
-      JSON.stringify(crossLog.map((row) => row.windowY)) + ' стол=' + dragWork.y);
+      petState.bubble === false && midLog.every((row) => row.bubbleHidden === true),
+      'bubble=' + petState.bubble + ' hidden=' + midLog.map((r) => r.bubbleHidden).join(','));
+    check('через середину экрана подложки не двигаются и не меняют размер',
+      midLog.every((row) => row.boundsOk));
+    const midErrors = midLog.filter((row) =>
+      Math.abs(row.pet.top - clampTop(midStart.top + row.offset)) > 1.5 ||
+      Math.abs(row.pet.left - midStart.left) > 1.5 ||
+      row.pet.count !== 1);
     check('через середину экрана питомец шёл ровно за курсором',
-      crossLog.every((row) =>
-        row.pet.top === crossStart.top + clampTop(row.step) &&
-        row.pet.left === crossStart.left),
-      JSON.stringify(crossLog.map((row) => row.pet.top)) + ' старт=' + crossStart.top);
+      midErrors.length === 0,
+      JSON.stringify(midLog.map((row) => ({
+        offset: row.offset, top: row.pet.top,
+        left: row.pet.left, count: row.pet.count
+      }))) + ' старт=' + JSON.stringify({ left: midStart.left, top: midStart.top }));
     check('после перетаскивания через середину питомец на месте',
-      crossEnd.top === crossStart.top && crossEnd.left === crossStart.left,
-      JSON.stringify(crossStart) + ' -> ' + JSON.stringify(crossEnd));
+      Math.abs(midEnd.top - lastMid.pet.top) <= 1 &&
+      Math.abs(midEnd.left - lastMid.pet.left) <= 1,
+      JSON.stringify(lastMid.pet) + ' -> ' + JSON.stringify(midEnd));
 
     // Настройка «Питомец ходит по рабочему столу» выключает ходьбу.
     // Перед этим — крестик: открываем пузырь заново, его закрыло перетаскивание.
     // Первый клик после перетаскивания проглатывается (это отпущенная мышь),
     // поэтому кликаем дважды, как пришлось бы человеку.
-    await pet.webContents.executeJavaScript(`document.getElementById('pet').click()`);
+    await petJs(`document.getElementById('pet').click()`);
     await wait(100);
-    await pet.webContents.executeJavaScript(`document.getElementById('pet').click()`);
+    await petJs(`document.getElementById('pet').click()`);
     await wait(400);
     check('пузырь снова открыт перед проверкой крестика', petState.bubble === true);
-    await pet.webContents.executeJavaScript(
-      `document.getElementById('bubble-close').click()`);
+    await petJs(`document.getElementById('bubble-close').click()`);
     await wait(300);
     check('крестик закрывает пузырь', petState.bubble === false);
 
@@ -1399,7 +1590,8 @@ async function runPetTest({ app, store, getMain, getPet, petState }) {
     const offX = (await petOnScreen()).left;
     await wait(1500);
     check('при выключенной настройке питомец стоит',
-      (await petOnScreen()).left === offX, offX + ' -> ' + (await petOnScreen()).left);
+      Math.abs((await petOnScreen()).left - offX) <= 0.5,
+      offX + ' -> ' + (await petOnScreen()).left);
 
     await main.webContents.executeJavaScript(`(async () => {
       const d = await window.keeper.load();
@@ -1410,18 +1602,15 @@ async function runPetTest({ app, store, getMain, getPet, petState }) {
     await wait(300);
     check('ходьба включается обратно', petState.walking === true);
 
-    const sizeEnd = pet.getBounds();
-    check('окно не выросло за всю проверку',
-      Math.abs(sizeEnd.width - sizeB.width) <= 1 && Math.abs(sizeEnd.height - sizeB.height) <= 1,
-      sizeB.width + 'x' + sizeB.height + ' -> ' + sizeEnd.width + 'x' + sizeEnd.height);
+    check('подложки не менялись за всю проверку',
+      boundsUnchanged(initialBounds) && liveEntries().length === displays.length);
 
-    // Второй монитор: питомца можно перетащить через границу. Пока тащат, он
-    // может висеть на границе; после отпускания доводка ставит его целиком на
-    // монитор, где большая часть, и окно-колонна берёт высоту этого монитора.
-    // Геометрия — в физических пикселях: у мониторов может быть разный масштаб
-    // (125% и 100%), а DIP-координаты Electron между ними не непрерывны.
+    // ===== Второй монитор =====
+    // Питомца можно перетащить через границу. Пока тащат, он висит на границе
+    // и виден сразу в двух подложках в одних физических координатах; после
+    // отпускания доводка ставит его целиком на монитор с большей частью.
+    // Геометрия — в физических пикселях: масштабы мониторов разные (125% и 100%).
     const allDisplays = screen.getAllDisplays();
-    const primaryDisplay = screen.getPrimaryDisplay();
     const otherDisplay = allDisplays.find((d) => d.id !== primaryDisplay.id);
     const physInfo = (display) => {
       const scale = display.scaleFactor;
@@ -1432,8 +1621,6 @@ async function runPetTest({ app, store, getMain, getPet, petState }) {
         scale: scale,
         physX: origin.x,
         physY: origin.y,
-        physW: bounds.width * scale,
-        physH: bounds.height * scale,
         work: {
           x: origin.x + (workArea.x - bounds.x) * scale,
           y: origin.y + (workArea.y - bounds.y) * scale,
@@ -1444,126 +1631,120 @@ async function runPetTest({ app, store, getMain, getPet, petState }) {
     };
     const pInfo = physInfo(primaryDisplay);
     const oInfo = otherDisplay ? physInfo(otherDisplay) : null;
-    const pArea = primaryDisplay.workArea;
     const oArea = otherDisplay ? otherDisplay.workArea : null;
     const onLeft = !!oArea && oArea.x + oArea.width === pArea.x;
     const onRight = !!oArea && pArea.x + pArea.width === oArea.x;
     let secondMonitor = 'нет второго монитора';
     if (otherDisplay && (onLeft || onRight)) {
       secondMonitor = 'проверен';
-      const boundaryPhys = onLeft ? pInfo.work.x : pInfo.work.x + pInfo.work.width;
-      const boundary = onLeft ? pArea.x : pArea.x + pArea.width;
-      // Пока питомец висит на границе, окно принадлежит тому монитору, где
-      // его центр: слева от основного — левому, справа — основному.
-      const straddleScale = onLeft ? oInfo.scale : pInfo.scale;
-      const otherMajorPhysX = boundaryPhys - 75 * straddleScale + (onLeft ? -1 : 1);
-      const primaryMajorPhysX = boundaryPhys - 75 * straddleScale + (onLeft ? 1 : -1);
-      const otherMajorDipX = boundary - 75 + (onLeft ? -1 : 1) / straddleScale;
-      const primaryMajorDipX = boundary - 75 + (onLeft ? 1 : -1) / straddleScale;
-      const otherEdgeDipX = onLeft ? oArea.x + oArea.width - 150 : oArea.x;
-      const primaryEdgeDipX = onLeft ? pArea.x : pArea.x + pArea.width - 150;
-      const virtualLeft = Math.min(...allDisplays.map((d) => d.workArea.x));
-      const virtualRight = Math.max(...allDisplays.map((d) => d.workArea.x + d.workArea.width));
+      const oWork = oInfo.work;
+      const boundaryPhys = onLeft ? pWork.x : pWork.x + pWork.width;
+      // Цель «большая часть уже на другом мониторе, но питомец ещё висит на
+      // границе»: на 1 px за границей.
+      const otherMajorPhysX = onLeft ? boundaryPhys - petSizePhys + 1 : boundaryPhys - 1;
+      const primaryMajorPhysX = onLeft ? boundaryPhys - 1 : boundaryPhys - petSizePhys + 1;
+      const otherEdgePhysX = onLeft ? oWork.x + oWork.width - petSizePhys : oWork.x;
+      const primaryEdgePhysX = onLeft ? pWork.x : pWork.x + pWork.width - petSizePhys;
+      const overlapTop = Math.max(pWork.y, oWork.y);
+      const overlapBottom = Math.min(pWork.y + pWork.height, oWork.y + oWork.height);
+      const crossY = overlapBottom - overlapTop >= petSizePhys + 20
+        ? overlapTop + 100
+        : overlapTop;
 
       // Останавливаем ходьбу: наводим мышь на питомца.
-      await pet.webContents.executeJavaScript(`(() => {
-        const box = document.getElementById('pet-body').getBoundingClientRect();
-        document.dispatchEvent(new MouseEvent('mousemove', {
-          clientX: Math.round(box.left + box.width / 2),
-          clientY: Math.round(box.top + box.height / 2),
-          bubbles: true
-        }));
-        return true;
-      })()`);
+      await hoverPet();
       await wait(250);
+      check('перед перетаскиванием на второй монитор мышь над питомцем',
+        petState.hover === true);
 
-      // Потянуть питомца в физическую точку (targetPhysX, targetPhysY).
-      // Синтетические события мыши задаём в DIP того монитора, где окно
-      // сейчас: смещение умножается на его масштаб и даёт сдвиг в физических
-      // пикселях. Возвращаем экранные координаты, чтобы тем же событием
-      // отпустить кнопку.
-      const dragToPhys = async (targetPhysX, targetPhysY) => {
-        const scale = petState.scale;
-        const dx = (targetPhysX - petState.physX) / scale;
-        const dy = (targetPhysY - petState.physY) / scale;
-        const sx = 4000 + dx;
-        const sy = 4000 + dy;
-        await pet.webContents.executeJavaScript(`(() => {
-          const body = document.getElementById('pet-body');
-          body.dispatchEvent(window.__dragEv('pointerdown', 4000, 4000));
-          body.dispatchEvent(window.__dragEv('pointermove', ${sx}, ${sy}));
-          return true;
-        })()`);
-        await wait(150);
-        return { sx: sx, sy: sy };
-      };
-      const releaseAt = async (sx, sy) => {
-        await pet.webContents.executeJavaScript(`(() => {
-          document.getElementById('pet-body').dispatchEvent(
-            window.__dragEv('pointerup', ${sx}, ${sy}, { buttons: 0 }));
-          return true;
-        })()`);
-        await wait(500);
-      };
+      const crossDrag = await dragToPhys(otherMajorPhysX, crossY);
+      const crossRect = await petOnScreen();
+      check('на границе мониторов питомец виден на двух подложках',
+        crossRect.count === 2 && crossRect.views.length === 2,
+        'видно=' + crossRect.count + ' ' + JSON.stringify(crossRect.views.map((v) => v.info.id)));
+      check('на границе подложки рисуют питомца в одних физических координатах',
+        crossRect.views.every((v) =>
+          Math.abs(v.phys.left - otherMajorPhysX) <= 1 &&
+          Math.abs(v.phys.top - crossY) <= 1 &&
+          Math.abs(v.phys.width - petSizePhys) <= 1 &&
+          Math.abs(v.phys.height - petSizePhys) <= 1),
+        JSON.stringify(crossRect.views.map((v) => ({
+          id: v.info.id, scale: v.info.scale,
+          left: v.phys.left, top: v.phys.top,
+          width: v.phys.width, height: v.phys.height
+        }))) + ' ждали left=' + otherMajorPhysX + ' top=' + crossY);
+      check('подложки не двигаются, пока питомец висит на границе',
+        boundsUnchanged(initialBounds));
 
-      // Питомец сейчас в левом верхнем углу основного монитора.
-      const mmYPhys = Math.min(Math.max(petState.physY, oInfo.work.y),
-        oInfo.work.y + oInfo.work.height - 150 * oInfo.scale);
-      const mmYDip = oArea.y + (mmYPhys - oInfo.work.y) / oInfo.scale;
-
-      // Цель — центр питомца на 1 px за границей: большая часть уже на другом
-      // мониторе, но питомец ещё висит на границе.
-      const mmDrag = await dragToPhys(otherMajorPhysX, mmYPhys);
-      const mmAcross = await petOnScreen();
-      check('на границе мониторов питомец висит на двух',
-        mmAcross.left < boundary && mmAcross.right > boundary &&
-        Math.abs(mmAcross.left - otherMajorDipX) <= 1,
-        JSON.stringify(mmAcross) + ' граница=' + boundary + ' ждали left=' + otherMajorDipX);
-      await releaseAt(mmDrag.sx, mmDrag.sy);
+      await dragRelease(crossDrag);
       const mmSettled = await petOnScreen();
-      const mmBounds = pet.getBounds();
-      const insideOther = mmSettled.left >= oArea.x &&
-        mmSettled.right <= oArea.x + oArea.width &&
-        mmSettled.top >= oArea.y && mmSettled.bottom <= oArea.y + oArea.height;
+      const insideOther = mmSettled.left >= oWork.x - 1 &&
+        mmSettled.right <= oWork.x + oWork.width + 1 &&
+        mmSettled.top >= oWork.y - 1 && mmSettled.bottom <= oWork.y + oWork.height + 1;
       check('питомца можно перетащить на второй монитор',
-        insideOther && Math.abs(mmSettled.left - otherEdgeDipX) <= 1,
-        JSON.stringify(mmSettled) + ' ждали left=' + otherEdgeDipX + ' монитор=' + JSON.stringify(oArea));
+        insideOther && Math.abs(mmSettled.left - otherEdgePhysX) <= 0.25 &&
+        mmSettled.count === 1 && mmSettled.views[0].info.id === otherDisplay.id,
+        JSON.stringify(mmSettled) + ' ждали left=' + otherEdgePhysX);
+      const primaryAfterCross = liveEntries().find((e) => e.displayId === primaryDisplay.id);
+      const otherAfterCross = liveEntries().find((e) => e.displayId === otherDisplay.id);
+      check('после броска на второй монитор мышь над питомцем на нём',
+        petState.hover === true && otherAfterCross.mouseNeed === true &&
+        primaryAfterCross.mouseNeed === false,
+        'hover=' + petState.hover + ' основная=' + primaryAfterCross.mouseNeed +
+        ' вторая=' + otherAfterCross.mouseNeed);
+      await mouseAway();
+      await wait(250);
+      check('после ухода мыши со второго монитора клики снова сквозные',
+        petState.hover === false && liveEntries().every((e) => !e.mouseNeed),
+        'hover=' + petState.hover + ' need=' + liveEntries().map((e) => e.mouseNeed).join(','));
       check('доводка ставит питомца целиком на монитор с большей частью',
-        petState.settling === false && Math.abs(mmSettled.left - otherEdgeDipX) <= 1 &&
-        Math.abs(mmSettled.top - mmYDip) <= 1,
-        JSON.stringify(mmSettled) + ' ждали top=' + mmYDip);
-      check('окно-колонна на втором мониторе берёт его высоту',
-        Math.abs(mmBounds.width - 420) <= 1 &&
-        Math.abs(mmBounds.height - Math.max(500, oArea.height)) <= 1 &&
-        mmBounds.y === oArea.y,
-        JSON.stringify(mmBounds) + ' ждали 420x' + Math.max(500, oArea.height) + ' y=' + oArea.y);
-      check('окно на втором мониторе не выходит за виртуальный стол',
-        mmBounds.x >= virtualLeft && mmBounds.x + mmBounds.width <= virtualRight,
-        JSON.stringify(mmBounds) + ' стол=' + virtualLeft + '..' + virtualRight);
+        petState.settling === false && Math.abs(mmSettled.left - otherEdgePhysX) <= 0.25 &&
+        Math.abs(mmSettled.top - crossY) <= 0.25,
+        JSON.stringify({ left: mmSettled.left, top: mmSettled.top, settling: petState.settling }));
+      check('на втором мониторе питомец того же физического размера',
+        Math.abs(mmSettled.width - petSizePhys) <= 1 &&
+        Math.abs(mmSettled.height - petSizePhys) <= 1 &&
+        Math.abs(mmSettled.views[0].phys.width - petSizePhys) <= 1,
+        mmSettled.width + 'x' + mmSettled.height + ' ждали ' + petSizePhys);
+      check('подложки не двигаются после доводки на второй монитор',
+        boundsUnchanged(initialBounds));
 
       // Обратно на основной монитор — тоже через границу и с доводкой.
-      const backYPhys = Math.min(Math.max(petState.physY, pInfo.work.y),
-        pInfo.work.y + pInfo.work.height - 150 * pInfo.scale);
-      const backYDip = pArea.y + (backYPhys - pInfo.work.y) / pInfo.scale;
-      const backDrag = await dragToPhys(primaryMajorPhysX, backYPhys);
-      const backAcross = await petOnScreen();
-      check('обратно на границе питомец снова на двух мониторах',
-        backAcross.left < boundary && backAcross.right > boundary &&
-        Math.abs(backAcross.left - primaryMajorDipX) <= 1,
-        JSON.stringify(backAcross) + ' граница=' + boundary + ' ждали left=' + primaryMajorDipX);
-      await releaseAt(backDrag.sx, backDrag.sy);
+      const backDrag = await dragToPhys(primaryMajorPhysX, crossY);
+      const backRect = await petOnScreen();
+      check('обратно на границе питомец снова виден на двух подложках',
+        backRect.count === 2 &&
+        backRect.views.every((v) =>
+          Math.abs(v.phys.left - primaryMajorPhysX) <= 1 &&
+          Math.abs(v.phys.top - crossY) <= 1 &&
+          Math.abs(v.phys.width - petSizePhys) <= 1),
+        JSON.stringify(backRect.views.map((v) => ({
+          id: v.info.id, left: v.phys.left, top: v.phys.top, width: v.phys.width
+        }))) + ' ждали left=' + primaryMajorPhysX);
+      await dragRelease(backDrag);
       const mmBack = await petOnScreen();
-      const mmBackBounds = pet.getBounds();
-      const insidePrimary = mmBack.left >= pArea.x &&
-        mmBack.right <= pArea.x + pArea.width &&
-        mmBack.top >= pArea.y && mmBack.bottom <= pArea.y + pArea.height;
+      const insidePrimary = mmBack.left >= pWork.x - 1 &&
+        mmBack.right <= pWork.x + pWork.width + 1 &&
+        mmBack.top >= pWork.y - 1 && mmBack.bottom <= pWork.y + pWork.height + 1;
       check('питомец возвращается на основной монитор',
-        insidePrimary && Math.abs(mmBack.left - primaryEdgeDipX) <= 1,
-        JSON.stringify(mmBack) + ' ждали left=' + primaryEdgeDipX + ' монитор=' + JSON.stringify(pArea));
-      check('окно-колонна вернулось на высоту основного монитора',
-        Math.abs(mmBackBounds.height - Math.max(500, pArea.height)) <= 1 &&
-        mmBackBounds.y === pArea.y,
-        JSON.stringify(mmBackBounds));
+        insidePrimary && Math.abs(mmBack.left - primaryEdgePhysX) <= 0.25 &&
+        mmBack.count === 1 && mmBack.views[0].info.id === primaryDisplay.id,
+        JSON.stringify(mmBack) + ' ждали left=' + primaryEdgePhysX);
+      check('на основном мониторе размер питомца не изменился',
+        Math.abs(mmBack.width - petSizePhys) <= 1 &&
+        Math.abs(mmBack.height - petSizePhys) <= 1,
+        mmBack.width + 'x' + mmBack.height + ' ждали ' + petSizePhys);
+      const primaryAfterBack = liveEntries().find((e) => e.displayId === primaryDisplay.id);
+      const otherAfterBack = liveEntries().find((e) => e.displayId === otherDisplay.id);
+      check('после возврата на основной мышь над питомцем на нём',
+        petState.hover === true && primaryAfterBack.mouseNeed === true &&
+        otherAfterBack.mouseNeed === false,
+        'hover=' + petState.hover + ' основная=' + primaryAfterBack.mouseNeed +
+        ' вторая=' + otherAfterBack.mouseNeed);
+    } else if (otherDisplay) {
+      secondMonitor = 'второй монитор не примыкает по горизонтали';
+    } else {
+      secondMonitor = 'нет второго монитора';
     }
 
     // Убираем тестовые сообщения и возвращаем запись, чтобы не мусорить.
@@ -1589,7 +1770,7 @@ async function runPetTest({ app, store, getMain, getPet, petState }) {
       dragged: dragPath,
       startX: startX,
       frozenX: frozenX,
-      workArea: workArea,
+      workArea: pWork,
       secondMonitor: secondMonitor,
       checks: checks,
       failed: checks.filter((c) => !c.ok).map((c) => c.name)
@@ -1598,6 +1779,20 @@ async function runPetTest({ app, store, getMain, getPet, petState }) {
     console.log('PETTEST: FAILED ' + (err && err.message ? err.message : err) +
       ' checks=' + JSON.stringify(checks));
   } finally {
+    // Возвращаем файлы данных в исходное состояние даже после сбоя посреди
+    // проверки (в том числе переименованный «битый» файл и временные файлы).
+    try {
+      for (const [file, bytes] of fileSnapshot) {
+        if (bytes === null) {
+          if (fs.existsSync(file)) fs.unlinkSync(file);
+        } else {
+          fs.mkdirSync(path.dirname(file), { recursive: true });
+          fs.writeFileSync(file, bytes);
+        }
+      }
+    } catch (err) {
+      console.log('PETTEST: cleanup failed ' + (err && err.message ? err.message : err));
+    }
     app.quit();
   }
 }

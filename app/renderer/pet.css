@@ -11,11 +11,13 @@ html, body {
 
 .pet {
   position: absolute;
-  right: 24px;
-  bottom: 12px;
+  left: 0;
+  top: 0;
   width: 150px;
   height: 150px;
   transform-origin: 50% 100%;
+  /* Положение задаёт pet.js дробной CSS-трансформацией: окно не двигается */
+  will-change: transform;
 }
 
 /* Тело двигается шагом и приседанием, дыхание — внутри, чтобы не спорили */
@@ -71,7 +73,7 @@ html, body {
   95%           { transform: scaleY(.1); }
 }
 
-/* Шаг: лёгкое покачивание в такт движению окна */
+/* Шаг: лёгкое покачивание в такт движению */
 .pet.is-walking .pet-body {
   animation: walk .5s ease-in-out infinite;
 }

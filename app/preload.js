@@ -27,25 +27,40 @@ contextBridge.exposeInMainWorld('keeper', {
   // Ответ: { ok: true } или { ok: false, error: '...' }.
   appendMessage: (message) => ipcRenderer.invoke('chat:append', message),
 
-  // Питомец на столе: мышь над ним, пузырь открыт, «открыть полностью».
+  // Питомец на столе: мышь над ним, курсор над питомцем/пузырём (нужно ли
+  // принимать мышь этому окну), пузырь открыт, «открыть полностью».
   petPointer: (inside) => ipcRenderer.send('pet:pointer', inside),
+  petHit: (need) => ipcRenderer.send('pet:hit', need),
   petBubble: (open) => ipcRenderer.send('pet:bubble', open),
   openMain: () => ipcRenderer.send('pet:open-main'),
 
-  // Перетаскивание питомца мышью: окно едет за курсором. Передаём экранные
-  // координаты события: главный процесс переводит их в физические пиксели,
-  // чтобы питомец одинаково шёл за мышью на мониторах с разным масштабом.
-  petDragStart: (screenX, screenY) => ipcRenderer.send('pet:drag-start', { screenX: screenX, screenY: screenY }),
-  petDragMove: (screenX, screenY) => ipcRenderer.send('pet:drag-move', { screenX: screenX, screenY: screenY }),
-  petDragEnd: () => ipcRenderer.send('pet:drag-end'),
-
-  // Где питомец стоит внутри окна: у краёв экрана он сдвигается, а окно
-  // остаётся на месте. Окну это нужно для пузыря чата.
-  petLayout: () => ipcRenderer.invoke('pet:layout-get'),
+  // Подложка при запуске: какому монитору она принадлежит и где питомец.
+  petHello: () => ipcRenderer.invoke('pet:hello'),
+  // Главный процесс сообщает физическое положение питомца; каждая подложка
+  // сама переводит его в свои CSS-пиксели и решает, виден ли питомец у неё.
   onLayout: (callback) => ipcRenderer.on('pet:layout', (_event, layout) => callback(layout)),
+  // Где сейчас курсор (физические пиксели): подложка сама проверяет, над ней ли
+  // он и над питомцем/пузырём ли, чтобы не залипали приём кликов и остановка.
+  onMouseAt: (callback) => ipcRenderer.on('pet:mouse-at', (_event, point) => callback(point)),
+  // Данные монитора изменились (смена масштаба/рабочего стола).
+  onConfig: (callback) => ipcRenderer.on('pet:config', (_event, info) => callback(info)),
+  // Старт/остановка ходьбы: шаг ведёт подложка через requestAnimationFrame.
+  onWalk: (callback) => ipcRenderer.on('pet:walk', (_event, command) => callback(command)),
+  onWalkStop: (callback) => ipcRenderer.on('pet:walk-stop', (_event, command) => callback(command)),
+  onCancelDrag: (callback) => ipcRenderer.on('pet:cancel-drag', () => callback()),
+  petPos: (point) => ipcRenderer.send('pet:pos', point),
+  petWalkEnd: (point) => ipcRenderer.send('pet:walk-end', point),
 
-  // Питомец пошёл или остановился — для анимации шага и посадки.
-  onMoving: (callback) => ipcRenderer.on('pet:moving', (_event, moving) => callback(moving)),
+  // Перетаскивание питомца мышью: подложки стоят на месте, поэтому передаём
+  // экранные координаты события (главный процесс переводит их в физические
+  // пиксели той подложки, из которой начали тащить) и точную позицию питомца.
+  petDragStart: (screenX, screenY, petX, petY) => ipcRenderer.send('pet:drag-start', {
+    screenX: screenX, screenY: screenY, petX: petX, petY: petY
+  }),
+  petDragMove: (screenX, screenY) => ipcRenderer.send('pet:drag-move', { screenX: screenX, screenY: screenY }),
+  petDragEnd: (screenX, screenY) => ipcRenderer.send('pet:drag-end', {
+    screenX: screenX, screenY: screenY
+  }),
 
   // Другое окно изменило данные: перечитать файл, чтобы не перезаписать.
   onDataChanged: (callback) => ipcRenderer.on('data:changed', () => callback()),

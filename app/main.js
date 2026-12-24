@@ -15,7 +15,6 @@ for (const stream of [process.stdout, process.stderr]) {
 }
 
 let mainWindow = null;
-let petWindow = null;
 
 // Файл данных: папка приложения в профиле Windows.
 const store = createStore(path.join(app.getPath('userData'), 'data.json'));
@@ -48,68 +47,67 @@ function createMainWindow() {
   mainWindow.on('closed', () => { mainWindow = null; });
 }
 
-// Питомец на столе. Окно прозрачное: в нём умещаются и сам питомец,
-// и пузырь мини-чата рядом с ним (пузырь с текстом и примечанием — до 280 px).
-// По высоте окно — колонна на весь рабочий стол. Так по вертикали окно
-// не двигается вовсе: питомец едет внутри него, и окно с питомцем никогда
-// не переставляются одновременно. Иначе на середине экрана раскладка
-// скачком меняла сторону пузыря, и на мгновение было видно двух питомцев.
-const PET_WIDTH = 420;
-const PET_HEIGHT = 500; // меньше этого окно не делаем: питомец + пузырь
-const PET_SIZE = 150;
-const PET_OFFSET_X = PET_WIDTH - 24 - PET_SIZE; // 246
+// Питомец на столе. На каждом мониторе — своё прозрачное неподвижное окно
+// во весь рабочий стол. Само окно не двигается и не меняет размер: питомец
+// едет внутри него через CSS-трансформацию. Поэтому ходьба плавная, а на
+// границе мониторов с разным масштабом (125% и 100%) ничего не пересчитывается
+// и не мелькает: две подложки показывают свои половины питомца в одних и тех
+// же физических координатах.
+const PET_SIZE = 150; // размер питомца в DIP монитора с масштабом 100%
+const PET_MARGIN_RIGHT = 24; // DIP от правого края
+const PET_MARGIN_BOTTOM = 12; // DIP от нижнего края
 
-// Ходьба: тик раз в 16 мс, скорость 50 px/с — как раньше (2 px за 40 мс).
-// Дробный остаток копится, чтобы на 60-герцовом экране не было ступенек.
-const PET_TICK_MS = 16;
+// Ходьба: 50 DIP/с, как раньше, но ведёт её requestAnimationFrame в окне
+// монитора дробными пикселями — шаги не привязаны к таймеру главного процесса.
 const PET_SPEED_PX_PER_SEC = 50;
 const PET_PAUSE_MIN = 9000;
 const PET_PAUSE_MAX = 16000;
-
-// Перетаскивание: окно двигаем не чаще раза в кадр. Быстрая мышь присылает
-// сотни событий в секунду, и setBounds на каждое — лишняя работа и дрожание.
-const DRAG_STEP_MS = 16;
 
 // Доводка после отпускания на границе мониторов: питомец плавно доезжает
 // целиком до монитора, где его большая часть. ~12 кадров по 16 мс.
 const SETTLE_STEP_MS = 16;
 const SETTLE_STEPS = 12;
 
+// В --pet-test мышь шлёт сама проверка: настоящий курсор не должен двигать
+// питомца и менять состояния подложек.
+const PET_TEST_MOUSE = process.argv.includes('--pet-test');
+
 const petState = {
   hover: false,   // курсор над питомцем
   bubble: false,  // открыт пузырь чата
   dragging: false, // питомца тащат мышью
   dragStart: null, // положение питомца в начале перетаскивания (физ. пиксели)
-  dragCursor: null, // положение курсора в начале перетаскивания (физ. пиксели)
-  dragTarget: null, // последняя точка курсора, ждущая кадра
-  dragTimer: null,
+  dragCursor: null, // положение курсора при нажатии (физ. пиксели)
+  dragLastPhys: null, // последнее известное положение курсора при перетаскивании
+  dragEntry: null, // подложка, из которой начали перетаскивание
+  settleMousePhys: null, // курсор на момент броска (сверить после доводки)
   moving: false,  // идёт переход
   walking: true,  // разрешена ли ходьба настройкой
-  dir: -1,
-  runLeft: 0,     // сколько пикселей осталось пройти
-  walkCarry: 0,   // дробный остаток шага ходьбы
-  walkLast: 0,    // время прошлого тика ходьбы
   pauseUntil: 0,
   stoppedByHover: false,
   stoppedByBubble: false,
   stoppedByDrag: false,
   settling: false, // идёт доводка после отпускания на границе мониторов
   settleTimer: null,
-  timer: null,
-  // Где питомец на экране (верхний левый угол) и где он внутри окна.
-  // Физические пиксели — для расчётов и перехода между мониторами с разным
-  // масштабом; petX/petY — те же координаты в DIP текущего монитора (логи).
+  timer: null,    // планировщик ходьбы (проверяет паузы)
+  walkToken: 0,   // отменяет запоздалые сообщения шага
+  walkEntry: null, // подложка, которая ведёт (или вела) последний шаг
+  // Где питомец на экране (верхний левый угол, физические пиксели).
+  // sizePhys — размер питомца в физических пикселях: одинаковый на всех
+  // мониторах, чтобы на 100% и 125% он выглядел одного размера.
   physX: 0,
   physY: 0,
+  sizePhys: 0,
   scale: 1,
   displayId: 0,
-  work: null,
   displayInfo: null,
   petX: 0,
-  petY: 0,
-  offsetX: PET_OFFSET_X,
-  offsetY: 0
+  petY: 0
 };
+
+// Подложки: по одной на монитор.
+// { win, displayId, info, mouseNeed, pointerInside, dragging }
+let petEntries = [];
 
 // Ограничить число отрезком [min, max].
 function clampValue(value, min, max) {
@@ -118,9 +116,9 @@ function clampValue(value, min, max) {
 
 // Геометрия мониторов в физических пикселях. DIP-координаты Electron на
 // мониторах с разным масштабом (125% и 100%) не непрерывны: на 125% один DIP
-// равен 1.25 физического пикселя, а на 100% — одному. Питомца и окно считаем
-// в физических пикселях, а в DIP переводим только при setBounds — иначе на
-// границе мониторов окно скачет и питомец меняет место.
+// равен 1.25 физического пикселя, а на 100% — одному. Питомца считаем в
+// физических пикселях, а подложки ставим по DIP рабочего стола один раз при
+// создании — дальше их окна не двигаются и не меняют размер.
 function displayInfo(display) {
   const scale = display.scaleFactor;
   const bounds = display.bounds;
@@ -239,170 +237,126 @@ function displayForPetPhys(rect, infos) {
   return nearest;
 }
 
-// Куда поставить окно и питомца внутри него, чтобы питомец оказался в
-// физической точке (px, py). Окно — колонна на высоту монитора; по вертикали
-// оно стоит на месте, питомец едет внутри него, а по горизонтали окно едет
-// за питомцем по виртуальному столу.
+// Куда поставить питомца в физической точке (px, py). Питомец — квадрат
+// sizePhys × sizePhys; сам он рисуется в неподвижной подложке монитора.
 // allowStraddle: при перетаскивании и доводке питомец может висеть на границе
-// мониторов. Пока он целиком на одном мониторе, окно держится этого монитора
-// (даже во время перетаскивания). Если питомец висит на границе, монитор окна
-// выбирается по центру окна — так же, как его выбирает Windows при смене
-// масштаба, и питомец не прыгает. Без allowStraddle питомец целиком на
-// мониторе, где его большая часть, и окно держится этого же монитора.
-function petLayout(px, py, allowStraddle) {
+// мониторов. Пока он целиком на одном мониторе, он не выходит за его рабочую
+// область. На границе — может заходить на соседний монитор, но по вертикали
+// остаётся в пределах общей высоты тех мониторов, через которые висит.
+// Без allowStraddle питомец целиком на мониторе под его центром.
+function clampPetPos(px, py, allowStraddle) {
   const infos = allDisplayInfo();
   const virt = virtualWorkPhys(infos);
-  const probe = displayForPointPhys(px, py, infos);
-  let info = displayForPointPhys(
-    px + PET_SIZE * probe.scale * 0.5, py + PET_SIZE * probe.scale * 0.5, infos);
+  const size = petState.sizePhys || PET_SIZE;
+  const center = displayForPointPhys(px + size / 2, py + size / 2, infos);
+  const work = center.work;
+  const straddles = allowStraddle === true &&
+    (px < work.x || px + size > work.x + work.width);
 
-  // Питомец целиком помещается по горизонтали на мониторе под его центром?
-  // Если да — перетаскивание ничего не меняет, окно остаётся на этом мониторе.
-  let straddling = false;
-  if (allowStraddle) {
-    const size = PET_SIZE * info.scale;
-    if (px < info.work.x || px + size > info.work.x + info.work.width) {
-      straddling = true;
+  if (straddles) {
+    const x = clampValue(px, virt.x, virt.x + virt.width - size);
+    let top = -Infinity;
+    let bottom = Infinity;
+    for (const info of infos) {
+      const item = info.work;
+      if (x >= item.x + item.width || x + size <= item.x) continue;
+      top = Math.max(top, item.y);
+      bottom = Math.min(bottom, item.y + item.height);
     }
-  }
-
-  if (straddling) {
-    for (let i = 0; i < 4; i++) {
-      const scale = info.scale;
-      const winW = PET_WIDTH * scale;
-      const winX = clampValue(px - PET_OFFSET_X * scale, virt.x, virt.x + virt.width - winW);
-      const next = displayForPointPhys(winX + winW / 2, py + PET_SIZE * scale / 2, infos);
-      if (next.id === info.id) break;
-      info = next;
+    if (!Number.isFinite(top) || !Number.isFinite(bottom)) {
+      top = work.y;
+      bottom = work.y + work.height;
     }
-  } else if (!allowStraddle) {
-    for (let i = 0; i < 4; i++) {
-      const size = PET_SIZE * info.scale;
-      const next = displayForPetPhys({ x: px, y: py, width: size, height: size }, infos);
-      if (next.id === info.id) break;
-      info = next;
-    }
+    return {
+      x: x,
+      y: clampValue(py, top, Math.max(top, bottom - size)),
+      info: center
+    };
   }
-
-  const scale = info.scale;
-  const size = PET_SIZE * scale;
-  const work = info.work;
-  const petY = clampValue(py, work.y, work.y + work.height - size);
-  const petX = straddling
-    ? clampValue(px, virt.x, virt.x + virt.width - size)
-    : clampValue(px, work.x, work.x + work.width - size);
-
-  const winW = PET_WIDTH * scale;
-  const winH = Math.max(PET_HEIGHT, info.dipWorkH);
-  const winY = work.y;
-  let winX = clampValue(petX - PET_OFFSET_X * scale, virt.x, virt.x + virt.width - winW);
-  if (!straddling) {
-    // Окно целиком на том же мониторе, что и питомец. Заходить на соседний
-    // монитор нельзя: Windows выбирает масштаб окна по его DIP-координате, и
-    // окно с отрицательным x на основном мониторе молча переезжает на левый
-    // монитор с другим масштабом.
-    winX = clampValue(winX, info.physX, info.physX + info.physW - winW);
-  }
-
-  const dipWinX = Math.round(info.dipX + (winX - info.physX) / scale);
-  const dipWinY = Math.round(info.dipY + (winY - info.physY) / scale);
-  const actualWinPhysX = info.physX + (dipWinX - info.dipX) * scale;
-  const actualWinPhysY = info.physY + (dipWinY - info.dipY) * scale;
 
   return {
-    physX: petX,
-    physY: petY,
-    petX: info.dipX + (petX - info.physX) / scale,
-    petY: info.dipY + (petY - info.physY) / scale,
-    winX: dipWinX,
-    winY: dipWinY,
-    winW: PET_WIDTH,
-    winH: winH,
-    left: (petX - actualWinPhysX) / scale,
-    top: (petY - actualWinPhysY) / scale,
-    scale: scale,
-    displayId: info.id,
-    work: work,
-    displayInfo: info
+    x: clampValue(px, work.x, Math.max(work.x, work.x + work.width - size)),
+    y: clampValue(py, work.y, Math.max(work.y, work.y + work.height - size)),
+    info: center
   };
 }
 
-// Поставить питомца в физическую точку и переставить окно. Если питомец
-// внутри окна сдвинулся, окно об этом узнаёт: от этого зависит сторона пузыря.
-function movePet(px, py, allowStraddle) {
-  if (!petWindow || petWindow.isDestroyed()) return;
+// Запомнить положение питомца и данные монитора под его центром.
+function applyPetState(pos) {
+  const info = pos.info;
+  petState.physX = pos.x;
+  petState.physY = pos.y;
+  petState.displayId = info.id;
+  petState.displayInfo = info;
+  petState.scale = info.scale;
+  petState.work = info.work;
+  petState.petX = info.dipX + (pos.x - info.physX) / info.scale;
+  petState.petY = info.dipY + (pos.y - info.physY) / info.scale;
+}
 
-  const layout = petLayout(px, py, allowStraddle === true);
-  petState.physX = layout.physX;
-  petState.physY = layout.physY;
-  petState.petX = layout.petX;
-  petState.petY = layout.petY;
-  petState.scale = layout.scale;
-  petState.displayId = layout.displayId;
-  petState.work = layout.work;
-  petState.displayInfo = layout.displayInfo;
+// Текущий монитор по центру питомца (без сдвига позиции).
+function syncPetInfo() {
+  const infos = allDisplayInfo();
+  const size = petState.sizePhys || PET_SIZE;
+  const info = displayForPointPhys(petState.physX + size / 2, petState.physY + size / 2, infos);
+  applyPetState({ x: petState.physX, y: petState.physY, info: info });
+}
 
-  const bounds = petWindow.getBounds();
-  if (bounds.x !== layout.winX || bounds.y !== layout.winY ||
-      Math.abs(bounds.width - layout.winW) > 1 ||
-      Math.abs(bounds.height - layout.winH) > 1) {
-    // setBounds с явными шириной и высотой: без них на дробном масштабе
-    // Windows (125%) окно копит округление и раздувается (424 → 456 → 490).
-    petWindow.setBounds({
-      x: layout.winX,
-      y: layout.winY,
-      width: layout.winW,
-      height: layout.winH
-    }, false);
-  }
-
-  const left = Math.round(layout.left);
-  const top = Math.round(layout.top);
-  if (petState.offsetX !== left || petState.offsetY !== top) {
-    petState.offsetX = left;
-    petState.offsetY = top;
-    if (!petWindow.webContents.isDestroyed()) {
-      petWindow.webContents.send('pet:layout', { left: left, top: top });
+// Разослать всем подложкам физическое положение питомца. Каждая сама решает,
+// виден ли он на ней, и переводит координаты в свои CSS-пиксели.
+function broadcastLayout() {
+  const layout = {
+    physX: petState.physX,
+    physY: petState.physY,
+    sizePhys: petState.sizePhys
+  };
+  for (const entry of petEntries) {
+    if (!entry.win.isDestroyed() && !entry.win.webContents.isDestroyed()) {
+      entry.win.webContents.send('pet:layout', layout);
     }
   }
 }
 
-// Перевести экранные координаты события мыши (DIP того монитора, на котором
-// сейчас окно) в физические пиксели. Нужно и для настоящей мыши, и для
-// синтетических событий проверки.
-function eventToPhys(screenX, screenY) {
-  if (!petWindow || petWindow.isDestroyed() || !petState.displayInfo) return null;
+// Поставить питомца в точку (зажать в допустимые края) и разослать окнам.
+// Окна при этом не двигаются и не меняют размер: двигается только питомец
+// внутри них, поэтому ходьба и перетаскивание не зависят от оконного
+// менеджера Windows.
+function movePet(px, py, allowStraddle) {
+  const x = Number.isFinite(px) ? px : petState.physX;
+  const y = Number.isFinite(py) ? py : petState.physY;
+  const pos = clampPetPos(x, y, allowStraddle === true);
+  applyPetState(pos);
+  broadcastLayout();
+}
+
+// Экранные DIP-координаты события мыши в окне-подложке → физические пиксели.
+// Окно-подложка занимает ровно рабочий стол своего монитора, поэтому
+// screenX/screenY переводятся масштабом этого монитора.
+function eventToPhys(entry, screenX, screenY) {
+  if (!entry || !entry.info) return null;
   if (!Number.isFinite(screenX) || !Number.isFinite(screenY)) return null;
-  const info = petState.displayInfo;
-  const bounds = petWindow.getBounds();
-  const winPhysX = info.physX + (bounds.x - info.dipX) * info.scale;
-  const winPhysY = info.physY + (bounds.y - info.dipY) * info.scale;
+  const info = entry.info;
   return {
-    x: winPhysX + (screenX - bounds.x) * info.scale,
-    y: winPhysY + (screenY - bounds.y) * info.scale
+    x: info.work.x + (screenX - info.dipWorkX) * info.scale,
+    y: info.work.y + (screenY - info.dipWorkY) * info.scale
   };
 }
 
 // После отпускания на границе мониторов: выбрать монитор, где большая часть
 // питомца, и плавно довезти его целиком до этого монитора. Если питомец уже
-// целиком на одном мониторе, ничего не делаем.
+// целиком на одном мониторе, ничего не анимируем — только ставим по месту.
 function settlePetOnDisplay() {
-  if (!petWindow || petWindow.isDestroyed()) return;
+  if (!petEntries.length || !petState.sizePhys) return;
 
   const infos = allDisplayInfo();
-  const scale = petState.scale || 1;
+  const size = petState.sizePhys;
   const info = displayForPetPhys({
-    x: petState.physX, y: petState.physY,
-    width: PET_SIZE * scale, height: PET_SIZE * scale
+    x: petState.physX, y: petState.physY, width: size, height: size
   }, infos);
-  const size = PET_SIZE * info.scale;
   const startX = petState.physX;
   const startY = petState.physY;
-  // Питомец уже целиком на этом мониторе? Сравниваем с допуском в полпикселя:
-  // на масштабе 125% координаты дробные (шаг 1.25 px), и округление цели не
-  // должно запускать доводку на ровном месте. Окно всё равно переставляем:
-  // оно могло остаться на соседнем мониторе с другим масштабом, пока питомец
-  // висел на границе, но большей частью был уже здесь.
+  // Допуск в полпикселя: на масштабе 125% координаты дробные (шаг 1.25 px),
+  // и округление цели не должно запускать доводку на ровном месте.
   const eps = 0.5;
   const inside = startX >= info.work.x - eps &&
     startX + size <= info.work.x + info.work.width + eps &&
@@ -413,10 +367,13 @@ function settlePetOnDisplay() {
     return;
   }
 
-  const targetX = Math.round(clampValue(startX, info.work.x,
-    info.work.x + info.work.width - size));
-  const targetY = Math.round(clampValue(startY, info.work.y,
-    info.work.y + info.work.height - size));
+  // Цель не округляем до целого физического пикселя: на масштабе 125% размер
+  // питомца дробный (187.5 px), и округление оставило бы полпикселя за границей
+  // монитора; питомец должен встать ровно к краю рабочего стола.
+  const targetX = clampValue(startX, info.work.x,
+    info.work.x + info.work.width - size);
+  const targetY = clampValue(startY, info.work.y,
+    info.work.y + info.work.height - size);
 
   if (petState.settleTimer) {
     clearTimeout(petState.settleTimer);
@@ -428,15 +385,18 @@ function settlePetOnDisplay() {
   let step = 0;
   const tick = () => {
     petState.settleTimer = null;
-    if (!petWindow || petWindow.isDestroyed() || !petState.settling) return;
+    if (!petEntries.length || !petState.settling) return;
     step += 1;
     const t = Math.min(1, step / SETTLE_STEPS);
     const ease = 1 - (1 - t) * (1 - t);
-    const x = Math.round(startX + (targetX - startX) * ease);
-    const y = Math.round(startY + (targetY - startY) * ease);
+    const x = startX + (targetX - startX) * ease;
+    const y = startY + (targetY - startY) * ease;
     if (t >= 1) {
       petState.settling = false;
       movePet(targetX, targetY, false);
+      const at = petState.settleMousePhys;
+      petState.settleMousePhys = null;
+      syncPetMouseAt(at, true);
       return;
     }
     movePet(x, y, true);
@@ -444,7 +404,6 @@ function settlePetOnDisplay() {
   };
   tick();
 }
-
 // Переключатель «Питомец ходит по рабочему столу» из настроек.
 // Настройки ещё нет — считаем, что ходить можно.
 function walkingEnabled(data) {
@@ -492,22 +451,17 @@ function mergeMessages(incoming, disk) {
   }
 }
 
-// Прозрачный слой с питомцем: без рамки, поверх всех окон, не в панели задач.
-function createPetWindow() {
-  // Стартовое место — правый нижний угол основного монитора, как раньше:
-  // питомец в 24 px от правого края и в 12 px от нижнего. Считаем в
-  // физических пикселях, затем переводим в DIP монитора.
-  const primary = displayInfo(screen.getPrimaryDisplay());
-  const start = petLayout(
-    primary.work.x + primary.work.width - (24 + PET_SIZE) * primary.scale,
-    primary.work.y + primary.work.height - (12 + PET_SIZE) * primary.scale,
-    false);
-
-  petWindow = new BrowserWindow({
-    width: start.winW,
-    height: start.winH,
-    x: start.winX,
-    y: start.winY,
+// Прозрачная подложка монитора: во весь рабочий стол, без рамки, поверх всех
+// окон, не в панели задач. Окно создаётся один раз и дальше не двигается и не
+// меняет размер — питомец едет внутри него через CSS-трансформацию.
+function createOverlay(display) {
+  const info = displayInfo(display);
+  const area = display.workArea;
+  const win = new BrowserWindow({
+    x: area.x,
+    y: area.y,
+    width: area.width,
+    height: area.height,
     transparent: true,
     frame: false,
     resizable: false,
@@ -525,144 +479,311 @@ function createPetWindow() {
     }
   });
 
-  petState.physX = start.physX;
-  petState.physY = start.physY;
-  petState.petX = start.petX;
-  petState.petY = start.petY;
-  petState.scale = start.scale;
-  petState.displayId = start.displayId;
-  petState.work = start.work;
-  petState.displayInfo = start.displayInfo;
-  petState.offsetX = Math.round(start.left);
-  petState.offsetY = Math.round(start.top);
+  const entry = {
+    win: win, displayId: display.id, info: info,
+    mouseNeed: false, pointerInside: false, dragging: false
+  };
+  petEntries.push(entry);
 
   // Уровень «поверх всего», включая полноэкранные приложения.
-  petWindow.setAlwaysOnTop(true, 'screen-saver');
-  petWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  win.setAlwaysOnTop(true, 'screen-saver');
+  win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  // Пока курсор не над питомцем или пузырём, клики проходят сквозь подложку.
+  win.setIgnoreMouseEvents(true, { forward: true });
+  win.loadFile(path.join(__dirname, 'renderer', 'pet.html'));
 
-  // Пока курсор не над питомцем, клики проходят сквозь слой: рабочий стол
-  // остаётся рабочим. Когда курсор над питомцем или открыт пузырь, окно
-  // начинает принимать мышь — иначе по питомцу не щёлкнуть.
-  petWindow.setIgnoreMouseEvents(true, { forward: true });
-  petWindow.loadFile(path.join(__dirname, 'renderer', 'pet.html'));
-  // У прозрачных окон событие ready-to-show может не приходить,
-  // поэтому показываем после загрузки страницы.
-  petWindow.webContents.once('did-finish-load', () => {
-    petWindow.showInactive();
-    // Окно могло открыться раньше, чем страница успела подписаться на
-    // расстановку: отдаём текущее положение питомца внутри окна ещё раз.
-    petWindow.webContents.send('pet:layout', {
-      left: petState.offsetX,
-      top: petState.offsetY
-    });
-    console.log('PET: loaded, visible=' + petWindow.isVisible() +
-      ', bounds=' + JSON.stringify(petWindow.getBounds()) +
-      ', pet=' + petState.petX + ',' + petState.petY);
-
-    // Первые секунды питомец стоит, потом начинает ходить (если не выключено
-    // в настройках).
-    petState.walking = walkingEnabled(store.load());
-    petState.moving = false;
-    petState.stoppedByHover = false;
-    petState.stoppedByBubble = false;
-    petState.settling = false;
-    petState.walkCarry = 0;
-    petState.walkLast = Date.now();
-    petState.pauseUntil = Date.now() + 4000;
-    petState.timer = setInterval(walkTick, PET_TICK_MS);
+  // У прозрачных окон ready-to-show может не приходить, показываем после загрузки.
+  win.webContents.once('did-finish-load', () => {
+    if (win.isDestroyed()) return;
+    win.showInactive();
+    console.log('PET: overlay loaded display=' + display.id + ' scale=' + info.scale +
+      ' bounds=' + JSON.stringify(win.getBounds()));
   });
-  petWindow.webContents.on('did-fail-load', (_e, code, desc) => {
+  win.webContents.on('did-fail-load', (_e, code, desc) => {
     console.log('PET: load failed ' + code + ' ' + desc);
   });
-  petWindow.on('closed', () => {
-    clearInterval(petState.timer);
-    petState.timer = null;
-    if (petState.dragTimer) {
-      clearTimeout(petState.dragTimer);
-      petState.dragTimer = null;
+  win.on('closed', () => {
+    petEntries = petEntries.filter((item) => item !== entry);
+    entry.pointerInside = false;
+    entry.mouseNeed = false;
+    if (petState.walkEntry === entry) {
+      petState.walkEntry = null;
+      if (petState.moving) {
+        petState.moving = false;
+        petState.walkToken += 1;
+      }
     }
-    if (petState.settleTimer) {
-      clearTimeout(petState.settleTimer);
-      petState.settleTimer = null;
+    // Окно закрылось посреди перетаскивания — не оставляем питомца
+    // приклеенным к несуществующей подложке.
+    if (petState.dragEntry === entry) {
+      cancelPetDrag();
+      if (petEntries.length && petState.sizePhys) {
+        const pos = clampPetPos(petState.physX, petState.physY, false);
+        applyPetState(pos);
+        broadcastLayout();
+      }
     }
-    petState.settling = false;
-    petState.dragging = false;
-    petState.dragStart = null;
-    petState.dragTarget = null;
-    petWindow = null;
+    updateHoverFromEntries();
+    syncRealMouse();
   });
+  return entry;
 }
 
-// Сообщить окну питомца, что он идёт или остановился: от этого зависит
-// анимация шага и посадка.
-function setPetMoving(moving) {
-  if (petState.moving === moving) return;
-  petState.moving = moving;
+// Создать подложки на все мониторы и запустить планировщик ходьбы.
+function createPetWindows() {
+  const primary = displayInfo(screen.getPrimaryDisplay());
+  petState.sizePhys = PET_SIZE * primary.scale;
+  petState.physX = primary.work.x + primary.work.width -
+    (PET_MARGIN_RIGHT + PET_SIZE) * primary.scale;
+  petState.physY = primary.work.y + primary.work.height -
+    (PET_MARGIN_BOTTOM + PET_SIZE) * primary.scale;
+  applyPetState({ x: petState.physX, y: petState.physY, info: primary });
 
-  if (petWindow && !petWindow.webContents.isDestroyed()) {
-    petWindow.webContents.send('pet:moving', moving);
+  for (const display of screen.getAllDisplays()) createOverlay(display);
+
+  // Первые секунды питомец стоит, потом начинает ходить (если не выключено
+  // в настройках).
+  petState.walking = walkingEnabled(store.load());
+  petState.moving = false;
+  petState.stoppedByHover = false;
+  petState.stoppedByBubble = false;
+  petState.stoppedByDrag = false;
+  petState.settling = false;
+  petState.pauseUntil = Date.now() + 4000;
+
+  clearInterval(petState.timer);
+  petState.timer = setInterval(walkTick, 100);
+
+  // Смена конфигурации мониторов: пересобрать подложки и вернуть питомца
+  // в рабочую область.
+  const sync = () => refreshPetOverlays();
+  screen.on('display-added', sync);
+  screen.on('display-removed', sync);
+  screen.on('display-metrics-changed', sync);
+}
+
+// Пересобрать подложки после смены мониторов: убрать окна снятых мониторов,
+// добавить новые, обновить размеры у изменившихся и переслать им новые данные.
+function refreshPetOverlays() {
+  if (!petState.sizePhys) return;
+  if (petState.settleTimer) {
+    clearTimeout(petState.settleTimer);
+    petState.settleTimer = null;
+    petState.settling = false;
+    petState.settleMousePhys = null;
   }
-  console.log('PET: moving=' + moving +
-    (petWindow ? ' x=' + petState.petX : ''));
+  if (petState.moving) {
+    stopWalk();
+    petState.pauseUntil = Date.now() + 1500;
+  }
+  if (petState.dragging) cancelPetDrag();
+  const displays = screen.getAllDisplays();
+  const fresh = displays.map((display) => ({ display: display, info: displayInfo(display) }));
+  const ids = new Set(fresh.map((item) => item.info.id));
+
+  for (const entry of petEntries.slice()) {
+    if (ids.has(entry.displayId)) continue;
+    petEntries = petEntries.filter((item) => item !== entry);
+    if (!entry.win.isDestroyed()) entry.win.close();
+  }
+
+  for (const item of fresh) {
+    const info = item.info;
+    let entry = petEntries.find((e) => e.displayId === info.id);
+    if (!entry) {
+      createOverlay(item.display);
+      continue;
+    }
+    entry.info = info;
+    const area = item.display.workArea;
+    const bounds = entry.win.getBounds();
+    if (bounds.x !== area.x || bounds.y !== area.y ||
+        bounds.width !== area.width || bounds.height !== area.height) {
+      entry.win.setBounds({ x: area.x, y: area.y, width: area.width, height: area.height }, false);
+    }
+    if (!entry.win.webContents.isDestroyed()) entry.win.webContents.send('pet:config', info);
+  }
+
+  // Питомец мог остаться за пределами рабочего стола — вернуть на монитор.
+  // Перетаскивание к этому моменту уже отменено, если было.
+  const pos = clampPetPos(petState.physX, petState.physY, false);
+  applyPetState(pos);
+  broadcastLayout();
+  syncRealMouse();
 }
 
-// Один тик ходьбы. Питомец идёт по экрану на своей высоте, у края монитора
-// разворачивается, после перехода отдыхает. Под курсором и при открытом
-// пузыре замирает. Скорость постоянная (50 px/с), а дробный остаток копится
-// между тиками: на 60-герцовом экране шаги мелкие и без рывков.
+function petEntryBySender(sender) {
+  return petEntries.find((entry) =>
+    !entry.win.isDestroyed() && !entry.win.webContents.isDestroyed() &&
+    entry.win.webContents.id === sender.id) || null;
+}
+
+// Принимать ли мышь этому окну: только когда курсор над питомцем или пузырём
+// либо питомца тащат. Иначе вся подложка прозрачна для кликов.
+function updatePetIgnore(entry) {
+  if (!entry || entry.win.isDestroyed()) return;
+  entry.win.setIgnoreMouseEvents(!entry.mouseNeed && !entry.dragging, { forward: true });
+}
+
+// Курсор над питомцем, если хотя бы одна подложка сообщила об этом. Так
+// состояния двух подложек на границе не перетирают друг друга.
+function updateHoverFromEntries() {
+  const inside = petEntries.some((entry) => entry.pointerInside);
+  if (inside === petState.hover) return;
+  petState.hover = inside;
+
+  // Навели мышь — питомец останавливается и стоит, пока она там.
+  // Убрали — идёт дальше через полторы секунды. Если он и так отдыхал,
+  // отдых не укорачиваем.
+  if (inside) {
+    if (petState.moving) {
+      stopWalk();
+      petState.stoppedByHover = true;
+    }
+  } else if (petState.stoppedByHover) {
+    petState.stoppedByHover = false;
+    petState.pauseUntil = Date.now() + 1500;
+  }
+}
+
+// Сообщить подложкам, где сейчас курсор (физические пиксели): каждая сама
+// проверяет, над ней ли он и над питомцем/пузырём ли. Нужно после броска на
+// другую подложку, после доводки и когда питомец сам идёт под неподвижную мышь.
+// force — сообщить состояние, даже если у подложки оно не менялось.
+function syncPetMouseAt(point, force) {
+  if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return;
+  for (const entry of petEntries) {
+    if (!entry.win.isDestroyed() && !entry.win.webContents.isDestroyed()) {
+      entry.win.webContents.send('pet:mouse-at', {
+        x: point.x, y: point.y, force: force === true
+      });
+    }
+  }
+}
+
+// Настоящий курсор в физических пикселях (для остановки, когда питомец сам
+// заходит под неподвижную мышь).
+function currentCursorPhys() {
+  try {
+    const dip = screen.getCursorScreenPoint();
+    const phys = screen.dipToScreenPoint(dip);
+    if (Number.isFinite(phys.x) && Number.isFinite(phys.y)) {
+      return { x: phys.x, y: phys.y };
+    }
+  } catch (err) {
+    // Нет доступного курсора — ходьбе это не мешает.
+  }
+  return null;
+}
+
+// Сверить состояния подложек с настоящим курсором (после смены мониторов
+// или отмены перетаскивания). В проверке --pet-test настоящую мышь не берём:
+// там события шлёт сама проверка.
+function syncRealMouse() {
+  if (PET_TEST_MOUSE) return;
+  const cursor = currentCursorPhys();
+  if (cursor) syncPetMouseAt(cursor, true);
+}
+
+// Отменить перетаскивание без доводки (монитор пропал, окно закрылось).
+function cancelPetDrag() {
+  if (!petState.dragging) return;
+  const entry = petState.dragEntry;
+  petState.dragging = false;
+  petState.dragStart = null;
+  petState.dragCursor = null;
+  petState.dragLastPhys = null;
+  petState.dragEntry = null;
+  petState.settleMousePhys = null;
+  petState.stoppedByDrag = false;
+  petState.stoppedByHover = false;
+  petState.pauseUntil = Date.now() + 1500;
+  if (entry) {
+    entry.dragging = false;
+    entry.pointerInside = false;
+    entry.mouseNeed = false;
+    updatePetIgnore(entry);
+  }
+  for (const item of petEntries) {
+    item.pointerInside = false;
+    item.mouseNeed = false;
+    updatePetIgnore(item);
+  }
+  petState.hover = false;
+  // Сама подложка тоже должна забыть про захват: иначе её локальный
+  // hitNeed останется true и следующее движение мыши не включит клики.
+  if (entry && !entry.win.isDestroyed() && !entry.win.webContents.isDestroyed()) {
+    entry.win.webContents.send('pet:cancel-drag');
+  }
+}
+
+// Начать шаг: подложка монитора, где стоит питомец, ведёт движение сама через
+// requestAnimationFrame дробными пикселями — без таймера главного процесса и
+// без движения окон.
+function startWalk() {
+  const infos = allDisplayInfo();
+  const size = petState.sizePhys;
+  // Ходить питомец может только целиком на одном мониторе.
+  const info = displayForPointPhys(petState.physX + size / 2, petState.physY + size / 2, infos);
+  if (petState.physX < info.work.x || petState.physX + size > info.work.x + info.work.width ||
+      petState.physY < info.work.y || petState.physY + size > info.work.y + info.work.height) {
+    return;
+  }
+  const entry = petEntries.find((item) => item.displayId === info.id);
+  if (!entry || entry.win.isDestroyed() || entry.win.webContents.isDestroyed()) return;
+
+  const dir = Math.random() < 0.5 ? -1 : 1;
+  const distanceDip = 220 + Math.floor(Math.random() * 260);
+  const token = ++petState.walkToken;
+  petState.moving = true;
+  petState.walkEntry = entry;
+  applyPetState({ x: petState.physX, y: petState.physY, info: info });
+
+  entry.win.webContents.send('pet:walk', {
+    token: token,
+    dir: dir,
+    x: petState.physX,
+    y: petState.physY,
+    sizePhys: size,
+    remaining: distanceDip * info.scale,
+    speedPhys: PET_SPEED_PX_PER_SEC * info.scale,
+    minX: info.work.x,
+    maxX: info.work.x + info.work.width - size
+  });
+  console.log('PET: moving=true x=' + petState.petX);
+}
+
+// Остановить шаг: подложка, которая его ведёт, замирает и присылает точную
+// позицию (pet:pos). Новый номер токена отменяет запоздалые pet:walk-end.
+// Команду получает только ведущая подложка: остальные питомца не двигали и
+// прислали бы устаревшую стартовую точку.
+function stopWalk() {
+  if (!petState.moving) return;
+  petState.moving = false;
+  petState.walkToken += 1;
+  const leader = petState.walkEntry;
+  if (leader && !leader.win.isDestroyed() && !leader.win.webContents.isDestroyed()) {
+    leader.win.webContents.send('pet:walk-stop', { token: petState.walkToken });
+  }
+  console.log('PET: moving=false x=' + petState.petX);
+}
+
+// Планировщик ходьбы. Сам шаг ведёт requestAnimationFrame в подложке;
+// здесь только паузы, ожидание курсора/пузыря и выбор нового направления.
 function walkTick() {
-  if (!petWindow || petWindow.isDestroyed()) return;
-
-  const now = Date.now();
-  const elapsed = petState.walkLast ? Math.min(now - petState.walkLast, 100) : PET_TICK_MS;
-  petState.walkLast = now;
-
+  if (!petState.sizePhys) return;
+  // Пока питомец идёт, настоящий курсор мог стоять на месте, а питомец сам
+  // подойти под него. Раз в 100 мс рассылаем его точку подложкам: та, что
+  // видит питомца под курсором, сразу остановит шаг и включит приём кликов.
+  if (petState.moving && !PET_TEST_MOUSE) {
+    const cursor = currentCursorPhys();
+    if (cursor) syncPetMouseAt(cursor, false);
+  }
   if (!petState.walking) return;
-  if (petState.hover || petState.bubble || petState.dragging || petState.settling) {
-    petState.walkCarry = 0;
-    return;
-  }
-  if (now < petState.pauseUntil) {
-    petState.walkCarry = 0;
-    return;
-  }
-
-  if (!petState.moving) {
-    petState.dir = Math.random() < 0.5 ? -1 : 1;
-    petState.runLeft = 220 + Math.floor(Math.random() * 260);
-    setPetMoving(true);
-  }
-
-  petState.walkCarry += PET_SPEED_PX_PER_SEC * elapsed / 1000;
-  const step = Math.floor(petState.walkCarry);
-  if (step < 1) return;
-  petState.walkCarry -= step;
-
-  // Шаг считаем в DIP (50 px/с), а двигаем в физических пикселях текущего
-  // монитора: на 125% один DIP — это 1.25 физического пикселя.
-  const scale = petState.scale || 1;
-  const work = petState.work || displayInfo(screen.getPrimaryDisplay()).work;
-  const minX = work.x;
-  const maxX = work.x + work.width - PET_SIZE * scale;
-
-  let nextX = petState.physX + petState.dir * step * scale;
-  if (nextX <= minX) {
-    nextX = minX;
-    petState.dir = 1;
-  }
-  if (nextX >= maxX) {
-    nextX = maxX;
-    petState.dir = -1;
-  }
-
-  movePet(nextX, petState.physY);
-  petState.runLeft -= step;
-
-  if (petState.runLeft <= 0) {
-    setPetMoving(false);
-    petState.pauseUntil = Date.now() +
-      PET_PAUSE_MIN + Math.floor(Math.random() * (PET_PAUSE_MAX - PET_PAUSE_MIN));
-  }
+  if (petState.moving) return;
+  if (petState.hover || petState.bubble || petState.dragging || petState.settling) return;
+  if (Date.now() < petState.pauseUntil) return;
+  startWalk();
 }
 
 // Показать главное окно и открыть в нём нужный экран.
@@ -708,12 +829,37 @@ function runSelfTest() {
       console.log('SHOT: ' + file);
     }
 
-    // Слой с питомцем: прозрачный, поэтому снимаем отдельно.
-    const petImage = await petWindow.webContents.capturePage();
-    const petFile = path.join(os.tmpdir(), 'keeper_pet.png');
-    fs.writeFileSync(petFile, petImage.toPNG());
-    console.log('SHOT: ' + petFile + ' bounds=' + JSON.stringify(petWindow.getBounds()) +
-      ' visible=' + petWindow.isVisible() + ' topmost=' + petWindow.isAlwaysOnTop());
+    // Подложка с питомцем: прозрачная, снимаем только область питомца на том
+    // мониторе, где лежит его большая часть.
+    const shotInfos = allDisplayInfo();
+    const shotSize = petState.sizePhys;
+    const shotInfo = displayForPetPhys({
+      x: petState.physX, y: petState.physY, width: shotSize, height: shotSize
+    }, shotInfos);
+    const shotEntry = petEntries.find((item) => item.displayId === shotInfo.id) || petEntries[0];
+    if (shotEntry && !shotEntry.win.isDestroyed()) {
+      const shotScale = shotEntry.info.scale;
+      const area = shotEntry.win.getBounds();
+      const left = Math.max(0, Math.floor((petState.physX - shotEntry.info.work.x) / shotScale));
+      const top = Math.max(0, Math.floor((petState.physY - shotEntry.info.work.y) / shotScale));
+      const right = Math.min(area.width,
+        Math.ceil((petState.physX + shotSize - shotEntry.info.work.x) / shotScale));
+      const bottom = Math.min(area.height,
+        Math.ceil((petState.physY + shotSize - shotEntry.info.work.y) / shotScale));
+      const petRect = {
+        x: left,
+        y: top,
+        width: Math.max(1, right - left),
+        height: Math.max(1, bottom - top)
+      };
+      const petImage = await shotEntry.win.webContents.capturePage(petRect);
+      const petFile = path.join(os.tmpdir(), 'keeper_pet.png');
+      fs.writeFileSync(petFile, petImage.toPNG());
+      console.log('SHOT: ' + petFile + ' bounds=' + JSON.stringify(area) +
+        ' pet=' + JSON.stringify(petRect) + ' overlays=' + petEntries.length +
+        ' visible=' + shotEntry.win.isVisible() +
+        ' topmost=' + shotEntry.win.isAlwaysOnTop());
+    }
 
     app.quit();
   }, 2500);
@@ -732,7 +878,7 @@ app.whenReady().then(() => {
 
     // Настройка «Питомец ходит по рабочему столу» действует сразу.
     petState.walking = walkingEnabled(data);
-    if (!petState.walking && petState.moving) setPetMoving(false);
+    if (!petState.walking && petState.moving) stopWalk();
 
     notifyDataChanged(event.sender);
     return true;
@@ -766,41 +912,88 @@ app.whenReady().then(() => {
     }
   });
 
-  // Мышь над питомцем: включаем и выключаем приём кликов.
-  ipcMain.on('pet:pointer', (event, value) => {
-    const inside = value === true;
-    petState.hover = inside;
-    if (petWindow && !petWindow.isDestroyed()) {
-      petWindow.setIgnoreMouseEvents(
-        !inside && !petState.bubble && !petState.dragging, { forward: true });
-    }
-
-    // Навели мышь — питомец останавливается и стоит, пока она там.
-    // Убрали — идёт дальше через полторы секунды. Если он и так отдыхал,
-    // отдых не укорачиваем.
-    if (inside) {
-      if (petState.moving) {
-        setPetMoving(false);
-        petState.stoppedByHover = true;
-      }
-    } else if (petState.stoppedByHover) {
-      petState.stoppedByHover = false;
-      petState.pauseUntil = Date.now() + 1500;
-    }
+  // Подложка при запуске спрашивает, какому монитору она принадлежит и где
+  // сейчас питомец.
+  ipcMain.handle('pet:hello', (event) => {
+    const entry = petEntryBySender(event.sender);
+    return {
+      info: entry ? entry.info : null,
+      physX: petState.physX,
+      physY: petState.physY,
+      sizePhys: petState.sizePhys || PET_SIZE
+    };
   });
 
-  // Пузырь чата открыт: окно принимает мышь целиком, даже если курсор ушёл.
+  // Подложка ведёт шаг сама и присылает точную позицию: при остановке под
+  // курсором, при выключении ходьбы, по ходу шага и в конце. Токен отсекает
+  // запоздалые сообщения от прошлого шага. Пока шаг идёт, позицию только
+  // запоминаем; после остановки — зажимаем в новые границы и рассылаем всем
+  // подложкам, чтобы после смены мониторов никто не остался со старой точкой.
+  ipcMain.on('pet:pos', (event, point) => {
+    if (petState.dragging || petState.settling) return;
+    if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return;
+    if (!petEntries.length || !Number.isFinite(petState.sizePhys)) return;
+    const entry = petEntryBySender(event.sender);
+    if (!entry) return;
+    if (point.token !== petState.walkToken) return;
+    // Позицию шага присылает только та подложка, которая его вела.
+    if (entry !== petState.walkEntry) return;
+    if (petState.moving) {
+      petState.physX = point.x;
+      petState.physY = point.y;
+      syncPetInfo();
+      return;
+    }
+    const pos = clampPetPos(point.x, point.y, false);
+    applyPetState(pos);
+    broadcastLayout();
+  });
+
+  // Шаг закончился сам (дошёл до конца отрезка): отдыхаем и рассылаем точную
+  // конечную позицию всем подложкам.
+  ipcMain.on('pet:walk-end', (event, message) => {
+    if (!petState.moving || !message) return;
+    const entry = petEntryBySender(event.sender);
+    if (!entry || entry !== petState.walkEntry) return;
+    if (message.token !== petState.walkToken) return;
+    if (Number.isFinite(message.x) && Number.isFinite(message.y)) {
+      petState.physX = message.x;
+      petState.physY = message.y;
+      syncPetInfo();
+    }
+    petState.moving = false;
+    petState.pauseUntil = Date.now() + PET_PAUSE_MIN +
+      Math.floor(Math.random() * (PET_PAUSE_MAX - PET_PAUSE_MIN));
+    broadcastLayout();
+    console.log('PET: moving=false x=' + petState.petX);
+  });
+
+  // Мышь над питомцем: питомец замирает, пока она там. Приём кликов включает
+  // не это событие, а pet:hit (курсор над питомцем или пузырём). Состояние
+  // храним по подложкам: на границе мониторов их две, и они не перетирают
+  // друг друга.
+  ipcMain.on('pet:pointer', (event, value) => {
+    const entry = petEntryBySender(event.sender);
+    if (!entry) return;
+    entry.pointerInside = value === true;
+    updateHoverFromEntries();
+  });
+
+  // Курсор над питомцем, пузырём или питомца тащат — этой подложке нужна
+  // мышь; остальное время она прозрачна для кликов (окно во весь монитор!).
+  ipcMain.on('pet:hit', (event, value) => {
+    const entry = petEntryBySender(event.sender);
+    if (!entry) return;
+    entry.mouseNeed = value === true;
+    updatePetIgnore(entry);
+  });
+
   ipcMain.on('pet:bubble', (_event, value) => {
     const open = value === true;
     petState.bubble = open;
-    if (petWindow && !petWindow.isDestroyed()) {
-      petWindow.setIgnoreMouseEvents(
-        !open && !petState.hover && !petState.dragging, { forward: true });
-    }
-
     if (open) {
       if (petState.moving) {
-        setPetMoving(false);
+        stopWalk();
         petState.stoppedByBubble = true;
       }
     } else if (petState.stoppedByBubble) {
@@ -815,99 +1008,101 @@ app.whenReady().then(() => {
     openMainWindow('chat');
   });
 
-  // Перетаскивание питомца: он едет за курсором до самых краёв рабочего
-  // стола. Координаты курсора считаем в физических пикселях: так питомец
-  // одинаково следует за мышью на мониторах с разным масштабом (125% и 100%)
-  // и не прыгает на границе. Окно при этом может упереться в край — тогда
-  // питомец сдвигается внутри окна. Высота запоминается: после отпускания
-  // он ходит там же.
-  ipcMain.on('pet:drag-start', (_event, point) => {
-    if (!petWindow || petWindow.isDestroyed()) return;
+  // Перетаскивание: окна-подложки стоят на месте, поэтому координаты
+  // переводятся масштабом той подложки, из которой начали тащить (захват мыши
+  // остаётся у неё), и дальше питомец едет в физических пикселях. На границе
+  // две подложки рисуют свои половины в одних и тех же физических координатах.
+  ipcMain.on('pet:drag-start', (event, point) => {
     if (petState.dragging) return; // повторный старт не сбрасывает точку отсчёта
-    const cursor = eventToPhys(Number(point && point.screenX), Number(point && point.screenY));
+    const entry = petEntryBySender(event.sender);
+    if (!entry) return;
+    const cursor = eventToPhys(entry, Number(point && point.screenX), Number(point && point.screenY));
     if (!cursor) return;
     if (petState.settleTimer) {
       clearTimeout(petState.settleTimer);
       petState.settleTimer = null;
     }
     petState.settling = false;
+    petState.settleMousePhys = null;
     petState.dragging = true;
+    // Точная позиция от рисующей подложки: во время шага главный процесс
+    // получает её с задержкой, а тащить надо от того места, где питомец виден.
+    if (point && Number.isFinite(point.petX) && Number.isFinite(point.petY)) {
+      petState.physX = point.petX;
+      petState.physY = point.petY;
+      syncPetInfo();
+    }
     petState.dragStart = { x: petState.physX, y: petState.physY };
     petState.dragCursor = cursor;
-    petState.dragTarget = null;
+    petState.dragLastPhys = cursor;
+    petState.dragEntry = entry;
+    entry.dragging = true;
+    entry.mouseNeed = true;
+    updatePetIgnore(entry);
     if (petState.moving) {
-      setPetMoving(false);
+      stopWalk();
       petState.stoppedByDrag = true;
     }
     console.log('PET: drag start pet=' + JSON.stringify(petState.dragStart) +
       ' cursor=' + JSON.stringify(cursor));
   });
 
-  ipcMain.on('pet:drag-move', (_event, point) => {
-    if (!petWindow || petWindow.isDestroyed()) return;
+  ipcMain.on('pet:drag-move', (event, point) => {
     if (!petState.dragging || !petState.dragStart || !petState.dragCursor) return;
-    const cursor = eventToPhys(Number(point && point.screenX), Number(point && point.screenY));
+    const entry = petEntryBySender(event.sender) || petState.dragEntry;
+    if (!entry) return;
+    const cursor = eventToPhys(entry, Number(point && point.screenX), Number(point && point.screenY));
     if (!cursor) return;
-
+    petState.dragLastPhys = cursor;
     const start = petState.dragStart;
     const base = petState.dragCursor;
-    petState.dragTarget = {
-      x: start.x + (cursor.x - base.x),
-      y: start.y + (cursor.y - base.y)
-    };
-
-    // Кадр уже занят: последнюю точку заберём, когда он закончится.
-    if (petState.dragTimer) return;
-
-    movePet(petState.dragTarget.x, petState.dragTarget.y, true);
-    petState.dragTimer = setTimeout(() => {
-      petState.dragTimer = null;
-      if (petState.dragging && petState.dragTarget) {
-        movePet(petState.dragTarget.x, petState.dragTarget.y, true);
-      }
-    }, DRAG_STEP_MS);
+    movePet(start.x + (cursor.x - base.x), start.y + (cursor.y - base.y), true);
   });
 
-  ipcMain.on('pet:drag-end', () => {
+  ipcMain.on('pet:drag-end', (event, point) => {
     if (!petState.dragging) return;
+    const source = petEntryBySender(event.sender) || petState.dragEntry;
+    const entry = petState.dragEntry || source;
+    const sx = Number(point && point.screenX);
+    const sy = Number(point && point.screenY);
+    const cursor = source && Number.isFinite(sx) && Number.isFinite(sy)
+      ? eventToPhys(source, sx, sy) : null;
+    const release = cursor || petState.dragLastPhys || petState.dragCursor || null;
     petState.dragging = false;
     petState.dragStart = null;
     petState.dragCursor = null;
+    petState.dragLastPhys = null;
+    petState.dragEntry = null;
     petState.stoppedByDrag = false;
     petState.pauseUntil = Date.now() + 1500;
+    if (entry) entry.dragging = false;
 
-    // Последняя точка курсора могла ждать следующего кадра — ставим сразу,
-    // чтобы питомец не остался на пиксель позади мыши.
-    if (petState.dragTimer) {
-      clearTimeout(petState.dragTimer);
-      petState.dragTimer = null;
+    // После рывка на другую подложку старая могла остаться с мышью наперевес,
+    // а новая — не принимать клики. Сбрасываем оба состояния у всех подложек
+    // и заново спрашиваем их, где курсор на самом деле (forced-ответ придёт от
+    // каждой, в том числе от целевой).
+    for (const item of petEntries) {
+      item.pointerInside = false;
+      item.mouseNeed = false;
+      updatePetIgnore(item);
     }
-    if (petState.dragTarget && petWindow && !petWindow.isDestroyed()) {
-      movePet(petState.dragTarget.x, petState.dragTarget.y, true);
-    }
-    petState.dragTarget = null;
+    petState.hover = false;
+    petState.stoppedByHover = false;
 
     // Отпустили на границе мониторов — плавно доводим до того монитора,
-    // где большая часть питомца.
+    // где большая часть питомца. После доводки сверяем курсор ещё раз.
+    petState.settleMousePhys = release;
     settlePetOnDisplay();
-
-    if (petWindow && !petWindow.isDestroyed()) {
-      // Курсор мог отстать от окна на быстром движении: после отпускания
-      // снова пропускаем клики, если мышь не над питомцем и пузырь закрыт.
-      petWindow.setIgnoreMouseEvents(
-        !petState.hover && !petState.bubble && !petState.dragging, { forward: true });
-      console.log('PET: drag end pet=' + petState.petX + ',' + petState.petY +
-        ' phys=' + Math.round(petState.physX) + ',' + Math.round(petState.physY) +
-        ' scale=' + petState.scale +
-        ' window=' + JSON.stringify(petWindow.getBounds()));
+    if (!petState.settling) {
+      const at = petState.settleMousePhys;
+      petState.settleMousePhys = null;
+      syncPetMouseAt(at, true);
     }
-  });
 
-  // Текущее положение питомца внутри окна: нужно окну при запуске.
-  ipcMain.handle('pet:layout-get', () => ({
-    left: petState.offsetX,
-    top: petState.offsetY
-  }));
+    console.log('PET: drag end pet=' + petState.petX + ',' + petState.petY +
+      ' phys=' + Math.round(petState.physX) + ',' + Math.round(petState.physY) +
+      ' scale=' + petState.scale + ' settling=' + petState.settling);
+  });
 
   // Капсула: собрать архив и спросить, куда его положить.
   // Сборка идёт здесь, окно только отдаёт текущие данные.
@@ -977,7 +1172,7 @@ app.whenReady().then(() => {
     ' scale=' + d.scaleFactor);
 
   createMainWindow();
-  createPetWindow();
+  createPetWindows();
   console.log('READY: окна созданы');
 
   if (process.argv.includes('--selftest')) runSelfTest();
@@ -986,12 +1181,12 @@ app.whenReady().then(() => {
   if (process.argv.includes('--progress-test')) require('./test').runProgressTest({ mainWindow, app });
   if (process.argv.includes('--knowledge-test')) require('./test').runKnowledgeTest({ mainWindow, app, store });
   if (process.argv.includes('--capsule-test')) require('./test').runCapsuleTest({ mainWindow, app, store });
-  if (process.argv.includes('--pet-test')) require('./test').runPetTest({ app, store, getMain: () => mainWindow, getPet: () => petWindow, petState: petState });
+  if (process.argv.includes('--pet-test')) require('./test').runPetTest({ app, store, getMain: () => mainWindow, getPetWindows: () => petEntries, petState: petState, syncPetMouseAt: syncPetMouseAt });
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       createMainWindow();
-      createPetWindow();
+      createPetWindows();
     }
   });
 });
