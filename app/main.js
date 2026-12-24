@@ -16,6 +16,14 @@ for (const stream of [process.stdout, process.stderr]) {
 
 let mainWindow = null;
 
+// Папка данных должна оставаться одной и той же и в исходниках, и в сборке,
+// даже если у установленной программы другое отображаемое имя. app.setName()
+// путь userData уже не меняет, поэтому задаём его явно до создания хранилища.
+// Ключ --user-data-dir (изолированные самопроверки) уважаем и не перебиваем.
+if (!process.argv.some((arg) => arg === '--user-data-dir' || arg.startsWith('--user-data-dir='))) {
+  app.setPath('userData', path.join(app.getPath('appData'), 'experience-keeper'));
+}
+
 // Файл данных: папка приложения в профиле Windows.
 const store = createStore(path.join(app.getPath('userData'), 'data.json'));
 
