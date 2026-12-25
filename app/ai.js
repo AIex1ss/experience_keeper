@@ -145,7 +145,7 @@ function httpError(status, detail) {
 // Один запрос к /chat/completions. Возвращает { ok: true, text } или
 // { ok: false, error } — ошибки уже сформулированы для человека.
 async function chatCompletion({ config, apiKey, messages, maxTokens, timeoutMs, fetchImpl }) {
-  const limit = Number.isFinite(maxTokens) ? maxTokens : 450;
+  const limit = Number.isFinite(maxTokens) ? maxTokens : 800;
   const timeout = Number.isFinite(timeoutMs) ? timeoutMs : 60000;
   const fetchFn = fetchImpl || (net && typeof net.fetch === 'function'
     ? net.fetch.bind(net)
@@ -187,7 +187,16 @@ async function chatCompletion({ config, apiKey, messages, maxTokens, timeoutMs, 
     if (!json) return { ok: false, error: 'Нейросеть вернула непонятный ответ.' };
 
     const text = extractContent(json);
-    if (!text) return { ok: false, error: 'Модель вернула пустой ответ.' };
+    if (!text) {
+      const choice = json.choices && json.choices[0];
+      if (choice && choice.finish_reason === 'length') {
+        return {
+          ok: false,
+          error: 'Модель израсходовала лимит токенов на размышления и не успела дать ответ. Попробуйте ещё раз или выберите другую модель.'
+        };
+      }
+      return { ok: false, error: 'Модель вернула пустой ответ.' };
+    }
     return { ok: true, text: text };
   } catch (err) {
     if (err && err.name === 'AbortError') {

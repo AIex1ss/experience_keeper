@@ -1897,6 +1897,16 @@ async function runAiTest({ mainWindow, app, store, secretStore, ai, getPetWindow
             res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: '' } }] }));
             return;
           }
+          if (serverMode === 'length-empty') {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({
+              choices: [{
+                message: { role: 'assistant', content: null, reasoning: 'Размышляю, но лимит кончился.' },
+                finish_reason: 'length'
+              }]
+            }));
+            return;
+          }
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({
             choices: [{ message: { role: 'assistant', content: replyText } }]
@@ -2107,6 +2117,9 @@ async function runAiTest({ mainWindow, app, store, secretStore, ai, getPetWindow
       JSON.stringify({ count: requests.length, url: testRequest && testRequest.url,
         model: testRequest && testRequest.body && testRequest.body.model,
         auth: testRequest && testRequest.authorization ? 'есть' : 'нет' }));
+    check('проверка связи даёт запас токенов моделям с размышлением',
+      testRequest && testRequest.body && testRequest.body.max_tokens >= 256,
+      'max_tokens=' + (testRequest && testRequest.body && testRequest.body.max_tokens));
 
     // Снимок карточки «Нейросеть» в своём режиме — для просмотра глазами.
     await mainJs(`(() => {
@@ -2181,6 +2194,7 @@ async function runAiTest({ mainWindow, app, store, secretStore, ai, getPetWindow
       chatRequest && chatRequest.url === '/v1/chat/completions' &&
       chatRequest.authorization === 'Bearer ' + TEST_KEY &&
       chatRequest.body.model === TEST_MODEL &&
+      chatRequest.body.max_tokens >= 800 &&
       !!sys && sys.role === 'system' && sys.content.indexOf(TEST_RECORD_TITLE) !== -1 &&
       sentMessages.length >= 2 &&
       sentMessages[sentMessages.length - 1].role === 'user' &&
@@ -2449,6 +2463,18 @@ async function runAiTest({ mainWindow, app, store, secretStore, ai, getPetWindow
       !limited.ok && limited.error.indexOf('перегружена') !== -1 &&
       limited.error.indexOf('другую модель') !== -1,
       limited.error);
+
+    serverMode = 'length-empty';
+    const truncated = await ai.chatCompletion({
+      config: { mode: 'custom', baseUrl: baseUrl, model: TEST_MODEL },
+      apiKey: TEST_KEY,
+      messages: [{ role: 'user', content: 'Проверка лимита размышления' }],
+      maxTokens: 64,
+      timeoutMs: 5000
+    });
+    check('пустой ответ из-за лимита размышления объясняется понятно',
+      !truncated.ok && truncated.error.indexOf('лимит токенов на размышления') !== -1,
+      truncated.error);
     serverMode = 'reply';
 
     console.log('AITEST: ' + JSON.stringify({

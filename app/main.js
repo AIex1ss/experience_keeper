@@ -514,7 +514,7 @@ function queueAiReply(targetId) {
         config: prep.config,
         apiKey: prep.key,
         messages: built.messages,
-        maxTokens: 450
+        maxTokens: 800
       });
       if (!result.ok) {
         aiLastError = result.error;
@@ -1123,8 +1123,10 @@ app.whenReady().then(() => {
         config: normalized.config,
         apiKey: key,
         messages: [{ role: 'user', content: 'Ответь коротко: связь есть.' }],
-        maxTokens: 64,
-        timeoutMs: 30000
+        // Запас токенов: моделям с размышлением нужен текст и «в уме»,
+        // и в ответе, иначе 64 токена уходят на reasoning и ответ пустой.
+        maxTokens: 300,
+        timeoutMs: 45000
       });
       if (!result.ok) return { ok: false, error: result.error };
       return { ok: true, model: normalized.config.model };
