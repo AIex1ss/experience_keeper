@@ -123,6 +123,14 @@ const DEFAULT_DATA = {
     { key: 'files', name: 'Документы и фото', section: null, unit: 'файл', enabled: false }
   ],
 
+  // Нейросеть. В файле данных только несекретные настройки; ключ лежит
+  // отдельно в зашифрованном виде (ai-key.bin, см. secret.js).
+  ai: {
+    mode: 'openrouter',
+    baseUrl: '',
+    model: 'google/gemma-4-31b-it:free'
+  },
+
   settings: [
     { key: 'export', name: 'Разрешить экспорт капсулы', enabled: true },
     { key: 'history', name: 'Хранить историю разговоров', enabled: true },

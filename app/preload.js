@@ -23,9 +23,17 @@ contextBridge.exposeInMainWorld('keeper', {
   // Собрать капсулу и сохранить её туда, куда укажет человек.
   exportCapsule: (data) => ipcRenderer.invoke('capsule:export', data),
 
-  // Дописать сообщение пользователя в историю (из пузыря питомца).
-  // Ответ: { ok: true } или { ok: false, error: '...' }.
-  appendMessage: (message) => ipcRenderer.invoke('chat:append', message),
+  // Дописать сообщение пользователя в историю. Главный процесс сам решает,
+  // можно ли спросить нейросеть, и отвечает { ok, replyPending, notice }.
+  sendMessage: (message) => ipcRenderer.invoke('chat:send', message),
+
+  // Нейросеть: ключ хранится только в главном процессе, окна его не видят.
+  // aiSetKey/aiClearKey/aiStatus/aiTest возвращают { ok, ... }.
+  aiSetKey: (key) => ipcRenderer.invoke('ai:set-key', key),
+  aiClearKey: () => ipcRenderer.invoke('ai:clear-key'),
+  aiStatus: () => ipcRenderer.invoke('ai:status'),
+  aiTest: (config, key) => ipcRenderer.invoke('ai:test', { config: config, key: key }),
+  onAiState: (callback) => ipcRenderer.on('ai:state', (_event, state) => callback(state)),
 
   // Питомец на столе: мышь над ним, курсор над питомцем/пузырём (нужно ли
   // принимать мышь этому окну), пузырь открыт, «открыть полностью».

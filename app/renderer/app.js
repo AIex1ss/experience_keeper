@@ -211,6 +211,13 @@ function renderPets() {
 
 /* ================= разговор ================= */
 
+// Состояние разговора: последний отправленный вопрос (чтобы карточка памяти
+// не пропадала при перечитывании данных), ожидание ответа и примечание.
+let sentMemory = null; // { query, text, time }
+let aiPending = false;
+let aiNotice = '';
+let chatSending = false;
+
 function addMessage(from, text, time) {
   const scroll = document.getElementById('chat-scroll');
   const msg = el('div', 'msg msg-' + from, text);
@@ -223,7 +230,32 @@ function addMessage(from, text, time) {
 function renderChat() {
   const scroll = document.getElementById('chat-scroll');
   scroll.innerHTML = '';
-  for (const m of DATA.messages) addMessage(m.from, m.text, m.time);
+
+  // Карточка памяти остаётся сразу после вопроса, к которому она относится,
+  // в том числе после прихода ответа и перерисовки. Если тот же текст отправлен
+  // ещё раз в ту же минуту, это новый вопрос — карточка идёт после последнего.
+  let memoryAt = -1;
+  if (sentMemory) {
+    for (let i = DATA.messages.length - 1; i >= 0; i -= 1) {
+      const m = DATA.messages[i];
+      if (m.from === 'user' && m.text === sentMemory.text && m.time === sentMemory.time) {
+        memoryAt = i;
+        break;
+      }
+    }
+  }
+  for (let i = 0; i < DATA.messages.length; i += 1) {
+    const m = DATA.messages[i];
+    addMessage(m.from, m.text, m.time);
+    if (i === memoryAt) scroll.append(buildMemoryCard(sentMemory.query));
+  }
+
+  if (aiPending) {
+    const name = DATA.pet && DATA.pet.name ? DATA.pet.name : 'Питомец';
+    scroll.append(el('div', 'msg msg-pet msg-typing', name + ' печатает…'));
+  } else if (aiNotice) {
+    scroll.append(el('div', 'msg msg-note', aiNotice));
+  }
 
   const chips = document.getElementById('chips');
   chips.innerHTML = '';
@@ -236,13 +268,12 @@ function renderChat() {
     });
     chips.append(chip);
   }
+  scroll.scrollTop = scroll.scrollHeight;
 }
-
-let noticeShown = false;
 
 // Карточка памяти: показывает записи, найденные по словам из вопроса.
 // Это не ответ питомца, а найденное — так и подписано.
-function showMemory(query) {
+function buildMemoryCard(query) {
   const words = MEMORY.usedWords(query);
   const results = query ? MEMORY.search(DATA.records, query) : DATA.records;
 
@@ -272,7 +303,11 @@ function showMemory(query) {
   if (words.length) {
     card.append(el('div', 'memory-foot', 'Искал по словам: ' + words.join(', ')));
   }
+  return card;
+}
 
+function showMemory(query) {
+  const card = buildMemoryCard(query);
   const scroll = document.getElementById('chat-scroll');
   scroll.append(card);
   // Прокручиваем к началу карточки: иначе при длинном списке видно только хвост.
@@ -282,7 +317,7 @@ function showMemory(query) {
 function wireChat() {
   document.getElementById('memory-all').addEventListener('click', () => showMemory(''));
 
-  document.getElementById('chat-send').addEventListener('click', () => {
+  document.getElementById('chat-send').addEventListener('click', async () => {
     const input = document.getElementById('chat-input');
     const text = input.value.trim();
     if (!text) return;
@@ -291,20 +326,42 @@ function wireChat() {
     const time = String(now.getHours()).padStart(2, '0') + ':' +
                  String(now.getMinutes()).padStart(2, '0');
 
-    addMessage('user', text, time);
     input.value = '';
-
-    DATA.messages.push({ from: 'user', text: text, time: time });
-    saveSoon();
-
-    // Пока модели нет, показываем найденное по словам.
+    aiNotice = '';
+    sentMemory = { query: text, text: text, time: time };
+    addMessage('user', text, time);
     showMemory(text);
 
-    // Честная заглушка: отвечать пока нечем, модель подключается на этапе 9.
-    if (!noticeShown) {
-      document.getElementById('chat-scroll').append(el('div', 'msg msg-note',
-        'Ответов пока нет: питомец научится отвечать на этапе 9, когда подключим модель.'));
-      noticeShown = true;
+    if (!window.keeper) {
+      DATA.messages.push({ from: 'user', text: text, time: time });
+      aiNotice = 'Нейросеть работает только в приложении.';
+      saveSoon();
+      return;
+    }
+
+    chatSending = true;
+    try {
+      const answer = await window.keeper.sendMessage({ text: text, time: time });
+      if (!answer || !answer.ok) {
+        sentMemory = null;
+        aiPending = false;
+        aiNotice = 'Не записалось: ' + (answer && answer.error ? answer.error : 'неизвестная ошибка');
+        input.value = text;
+        renderChat();
+        return;
+      }
+
+      aiPending = answer.replyPending === true;
+      aiNotice = answer.notice || '';
+      await reloadData();
+    } catch (err) {
+      sentMemory = null;
+      aiPending = false;
+      aiNotice = 'Не записалось: ' + (err && err.message ? err.message : String(err));
+      input.value = text;
+      renderChat();
+    } finally {
+      chatSending = false;
     }
   });
 }
@@ -760,7 +817,322 @@ function renderSettings() {
   }
 }
 
+/* ================= настройки нейросети ================= */
+
+let aiKeyState = { encryptionAvailable: true, hasKey: false, keyError: '' };
+let aiBusy = false;
+let clearKeyArmed = false;
+let clearKeyTimer = null;
+
+function aiFormElements() {
+  return {
+    openrouter: document.getElementById('ai-mode-openrouter'),
+    custom: document.getElementById('ai-mode-custom'),
+    model: document.getElementById('ai-model'),
+    baseUrl: document.getElementById('ai-base-url'),
+    urlField: document.getElementById('ai-url-field'),
+    key: document.getElementById('ai-key'),
+    keyHint: document.getElementById('ai-key-hint'),
+    modeHint: document.getElementById('ai-mode-hint'),
+    save: document.getElementById('ai-save'),
+    test: document.getElementById('ai-test'),
+    clear: document.getElementById('ai-clear-key'),
+    status: document.getElementById('ai-status')
+  };
+}
+
+function setAiStatus(text, kind) {
+  const elStatus = document.getElementById('ai-status');
+  if (!elStatus) return;
+  elStatus.textContent = text || '';
+  elStatus.classList.toggle('is-ok', kind === 'is-ok');
+  elStatus.classList.toggle('is-error', kind === 'is-error');
+}
+
+function normalizeBaseUrlForForm(text) {
+  let url;
+  try {
+    url = new URL(text);
+  } catch (err) {
+    return null;
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+  if (!url.hostname || url.username || url.password || url.search || url.hash) return null;
+  let pathname = url.pathname.replace(/\/+$/, '');
+  pathname = pathname.replace(/\/chat\/completions$/i, '').replace(/\/+$/, '');
+  return url.origin + pathname;
+}
+
+function updateAiKeyUi() {
+  const f = aiFormElements();
+  if (!f.key) return;
+  const has = aiKeyState.hasKey;
+  f.key.placeholder = has ? 'Ключ сохранён — оставьте пустым, чтобы не менять' : 'Вставьте ключ';
+  f.clear.disabled = aiBusy || (!has && !aiKeyState.keyError);
+  f.clear.textContent = clearKeyArmed ? 'Точно очистить?' : 'Очистить ключ';
+
+  let hint = '';
+  if (!aiKeyState.encryptionAvailable) {
+    hint = 'Шифрование Windows недоступно — ключ сохранить не получится.';
+  } else if (aiKeyState.keyError) {
+    hint = aiKeyState.keyError + ' Введите ключ заново.';
+  } else if (has) {
+    hint = 'Ключ сохранён и зашифрован средствами Windows.';
+  } else {
+    hint = 'Ключ хранится только на этом компьютере в зашифрованном виде.';
+  }
+  f.keyHint.textContent = hint;
+}
+
+function updateAiModeUi() {
+  const f = aiFormElements();
+  if (!f.custom) return;
+  const custom = f.custom.checked;
+  f.urlField.hidden = !custom;
+  f.model.placeholder = custom
+    ? 'например, llama-3.3-70b-versatile'
+    : 'google/gemma-4-31b-it:free';
+  f.modeHint.textContent = custom
+    ? 'Своя: подойдёт любой сервис с OpenAI-совместимым API (OpenRouter, Groq, DeepSeek, локальная Ollama). Адрес и модель обязательны, ключ — если его требует сервис.'
+    : 'Основной: OpenRouter и бесплатная модель. Ключ создаётся на openrouter.ai → API Keys; без ключа питомец не сможет отвечать.';
+  updateAiKeyUi();
+}
+
+function fillAiForm() {
+  const f = aiFormElements();
+  if (!f.model) return;
+  const config = DATA.ai || DEFAULT_DATA.ai;
+  const mode = config.mode === 'custom' ? 'custom' : 'openrouter';
+  f.openrouter.checked = mode === 'openrouter';
+  f.custom.checked = mode === 'custom';
+  f.model.value = typeof config.model === 'string' ? config.model : DEFAULT_DATA.ai.model;
+  f.baseUrl.value = typeof config.baseUrl === 'string' ? config.baseUrl : '';
+  updateAiModeUi();
+}
+
+function setAiBusy(busy) {
+  aiBusy = busy;
+  const f = aiFormElements();
+  f.save.disabled = busy;
+  f.test.disabled = busy;
+  updateAiKeyUi();
+}
+
+async function refreshAiStatus() {
+  if (!window.keeper || !window.keeper.aiStatus) {
+    updateAiKeyUi();
+    return aiKeyState;
+  }
+  try {
+    const status = await window.keeper.aiStatus();
+    aiKeyState = {
+      encryptionAvailable: !status || status.encryptionAvailable !== false,
+      hasKey: !!(status && status.hasKey),
+      keyError: (status && status.keyError) || ''
+    };
+  } catch (err) {
+    aiKeyState = {
+      encryptionAvailable: false,
+      hasKey: false,
+      keyError: err && err.message ? err.message : ''
+    };
+  }
+  updateAiKeyUi();
+  return aiKeyState;
+}
+
+// Проверка полей формы до сохранения. В главном процессе проверка повторяется:
+// DATA.ai можно сохранить только через эту форму, но старый файл тоже не должен
+// ломать запрос.
+function collectAiConfig() {
+  const f = aiFormElements();
+  const mode = f.custom.checked ? 'custom' : 'openrouter';
+  const model = f.model.value.trim();
+  if (!model) return { ok: false, error: 'Укажите название модели.' };
+  if (model.length > 200 || /[\r\n]/.test(model)) {
+    return { ok: false, error: 'Название модели слишком длинное или содержит перевод строки.' };
+  }
+
+  let baseUrl = f.baseUrl.value.trim();
+  if (mode === 'custom') {
+    if (!baseUrl) return { ok: false, error: 'Укажите адрес API.' };
+    const normalized = normalizeBaseUrlForForm(baseUrl);
+    if (!normalized) {
+      return {
+        ok: false,
+        error: 'Адрес API должен начинаться с http:// или https:// и не содержать логин или параметры.'
+      };
+    }
+    baseUrl = normalized;
+  } else if (baseUrl.length > 500 || /[\r\n]/.test(baseUrl)) {
+    return { ok: false, error: 'Адрес API слишком длинный или содержит перевод строки.' };
+  }
+
+  return { ok: true, config: { mode: mode, baseUrl: baseUrl, model: model } };
+}
+
+async function saveAiSettings() {
+  if (!window.keeper || aiBusy) return;
+  const f = aiFormElements();
+  const checked = collectAiConfig();
+  if (!checked.ok) {
+    setAiStatus(checked.error, 'is-error');
+    return;
+  }
+
+  const key = f.key.value.trim();
+  if (key && (key.length > 4096 || /\s/.test(key))) {
+    setAiStatus('Ключ должен быть одной строкой без пробелов и переводов строк.', 'is-error');
+    return;
+  }
+  if (key && !aiKeyState.encryptionAvailable) {
+    setAiStatus('Шифрование Windows недоступно — ключ не сохранён.', 'is-error');
+    return;
+  }
+
+  setAiBusy(true);
+  f.save.textContent = 'Сохраняю…';
+  setAiStatus('', '');
+  try {
+    if (key) {
+      const keyResult = await window.keeper.aiSetKey(key);
+      if (!keyResult || !keyResult.ok) {
+        setAiStatus(keyResult && keyResult.error ? keyResult.error : 'Не удалось сохранить ключ.', 'is-error');
+        return;
+      }
+      f.key.value = '';
+      await refreshAiStatus();
+    }
+
+    DATA.ai = checked.config;
+    f.baseUrl.value = checked.config.baseUrl;
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    const saved = await window.keeper.save(DATA);
+    if (saved === false) {
+      setAiStatus('Не удалось записать настройки на диск.', 'is-error');
+      return;
+    }
+    await reloadData();
+    aiNotice = '';
+    if (!aiPending) renderChat();
+
+    await refreshAiStatus();
+    let keyNote = ' Ключ не задан — для своей модели без ключа это нормально.';
+    if (aiKeyState.hasKey) {
+      keyNote = ' Ключ зашифрован и сохранён.';
+    } else if (checked.config.mode === 'openrouter') {
+      keyNote = ' Ключ пока не задан — без него питомец отвечать не сможет.';
+    }
+    setAiStatus('Настройки сохранены.' + keyNote, 'is-ok');
+  } catch (err) {
+    setAiStatus('Не удалось сохранить: ' + (err && err.message ? err.message : String(err)), 'is-error');
+  } finally {
+    f.save.textContent = 'Сохранить';
+    setAiBusy(false);
+  }
+}
+
+async function testAiConnection() {
+  if (!window.keeper || aiBusy) return;
+  const f = aiFormElements();
+  const checked = collectAiConfig();
+  if (!checked.ok) {
+    setAiStatus(checked.error, 'is-error');
+    return;
+  }
+  const key = f.key.value.trim();
+  if (key && (key.length > 4096 || /\s/.test(key))) {
+    setAiStatus('Ключ должен быть одной строкой без пробелов и переводов строк.', 'is-error');
+    return;
+  }
+
+  setAiBusy(true);
+  f.test.textContent = 'Проверяю…';
+  setAiStatus('Проверяю связь…', '');
+  try {
+    const result = await window.keeper.aiTest(checked.config, key);
+    if (result && result.ok) {
+      setAiStatus('Связь есть: модель «' + checked.config.model + '» ответила.', 'is-ok');
+    } else {
+      setAiStatus('Не получилось: ' + (result && result.error ? result.error : 'неизвестная ошибка'), 'is-error');
+    }
+  } catch (err) {
+    setAiStatus('Не получилось: ' + (err && err.message ? err.message : String(err)), 'is-error');
+  } finally {
+    f.test.textContent = 'Проверить связь';
+    setAiBusy(false);
+  }
+}
+
+async function clearAiKey() {
+  if (!window.keeper || aiBusy) return;
+  const f = aiFormElements();
+
+  if (!clearKeyArmed) {
+    clearKeyArmed = true;
+    updateAiKeyUi();
+    clearTimeout(clearKeyTimer);
+    clearKeyTimer = setTimeout(() => {
+      clearKeyArmed = false;
+      updateAiKeyUi();
+    }, 4000);
+    return;
+  }
+
+  clearTimeout(clearKeyTimer);
+  clearKeyArmed = false;
+  setAiBusy(true);
+  try {
+    const result = await window.keeper.aiClearKey();
+    if (!result || !result.ok) {
+      setAiStatus('Не удалось очистить ключ: ' + (result && result.error ? result.error : 'неизвестная ошибка'), 'is-error');
+      return;
+    }
+    f.key.value = '';
+    await refreshAiStatus();
+    if (!aiPending && aiNotice) {
+      aiNotice = '';
+      renderChat();
+    }
+    setAiStatus('Ключ очищен.', 'is-ok');
+  } catch (err) {
+    setAiStatus('Не удалось очистить ключ: ' + (err && err.message ? err.message : String(err)), 'is-error');
+  } finally {
+    setAiBusy(false);
+    updateAiKeyUi();
+  }
+}
+
+function wireAiSettings() {
+  const f = aiFormElements();
+  if (!f.save) return;
+  fillAiForm();
+
+  if (!window.keeper) {
+    f.save.disabled = true;
+    f.test.disabled = true;
+    f.clear.disabled = true;
+    setAiStatus('Настройки нейросети работают только в приложении.', 'is-error');
+    return;
+  }
+
+  f.openrouter.addEventListener('change', updateAiModeUi);
+  f.custom.addEventListener('change', updateAiModeUi);
+  f.save.addEventListener('click', saveAiSettings);
+  f.test.addEventListener('click', testAiConnection);
+  f.clear.addEventListener('click', clearAiKey);
+  refreshAiStatus();
+}
+
 /* ================= запуск ================= */
+
+function handleAiState(state) {
+  if (!state) return;
+  aiPending = state.pending === true;
+  aiNotice = state.pending ? '' : (state.error || '');
+  if (!chatSending) renderChat();
+}
 
 function renderAll() {
   renderSidebar();
@@ -822,6 +1194,12 @@ async function boot() {
       if (!DATA.pet) DATA.pet = DEFAULT_DATA.pet;
       // Раньше раздел назывался «Знание» — фильтр «Знания» его не находил.
       let migrated = false;
+      // Старый файл не знает про настройки нейросети — добавляем образец.
+      // Ключ сюда не входит: он лежит отдельно в зашифрованном виде.
+      if (!DATA.ai || typeof DATA.ai !== 'object') {
+        DATA.ai = JSON.parse(JSON.stringify(DEFAULT_DATA.ai));
+        migrated = true;
+      }
       for (const r of DATA.records) {
         if (r.section === 'Знание') {
           r.section = 'Знания';
@@ -864,12 +1242,16 @@ async function boot() {
       const item = document.querySelector('[data-screen="' + screen + '"]');
       if (item) item.click();
     });
+
+    // «Печатает…» и ошибки нейросети: их присылает главный процесс.
+    window.keeper.onAiState((state) => handleAiState(state));
   }
 
   wireNav();
   wireChat();
   wireKnowledge();
   wireCapsule();
+  wireAiSettings();
   renderAll();
 }
 

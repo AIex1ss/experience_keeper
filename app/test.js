@@ -1319,7 +1319,7 @@ async function runPetTest({ app, store, getMain, getPetWindows, petState, syncPe
     const shown = await readBubble();
     check('сообщение видно в пузыре',
       shown.last.indexOf(TEST_FROM_BUBBLE) !== -1, shown.last);
-    check('сказано, что ответов пока нет', shown.note);
+    check('сказано, что нужен ключ нейросети', shown.note);
     check('пузырь с примечанием целиком в окне', insideWindow(shown),
       'top=' + shown.top + ' bottom=' + shown.bottom + ' h=' + shown.h);
 
@@ -1797,4 +1797,581 @@ async function runPetTest({ app, store, getMain, getPetWindows, petState, syncPe
   }
 }
 
-module.exports = { runUiTest, runMemoryTest, runProgressTest, runKnowledgeTest, runCapsuleTest, runPetTest };
+// Запуск: electron . --ai-test --user-data-dir=<свежая папка>
+// Проверка этапа 9 без настоящего ключа и без интернета: локальный
+// OpenAI-совместимый сервер-заглушка, шифрование ключа Windows, настройки,
+// «Проверить связь», ответы в «Разговоре» и пузыре питомца, ошибки API.
+async function runAiTest({ mainWindow, app, store, secretStore, ai, getPetWindows }) {
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const fs = require('fs');
+  const path = require('path');
+  const os = require('os');
+  const http = require('http');
+
+  const dataFile = store.file();
+  const keyFile = secretStore.file();
+  const filesSnapshot = new Map();
+  for (const file of [dataFile, dataFile + '.tmp', dataFile + '.broken', keyFile, keyFile + '.tmp']) {
+    filesSnapshot.set(file, fs.existsSync(file) ? fs.readFileSync(file) : null);
+  }
+
+  const checks = [];
+  const check = (name, ok, extra) => checks.push({ name: name, ok: !!ok, extra: extra });
+  const TEST_KEY = 'sk-test-ai-secret-8f2a9c';
+  const TEST_RECORD_TITLE = 'Проверка памяти для нейросети';
+  const TEST_MODEL = 'test-model';
+
+  const waitFor = async (predicate, timeout, label) => {
+    const end = Date.now() + (timeout || 8000);
+    while (Date.now() < end) {
+      let value = false;
+      try {
+        value = await predicate();
+      } catch (err) {
+        value = false;
+      }
+      if (value) return true;
+      await wait(100);
+    }
+    return false;
+  };
+
+  let server = null;
+  let serverMode = 'reply';
+  let replyText = 'Связь есть, я помню про сроки.';
+  let delayMs = 0;
+  const requests = [];
+
+  const mainJs = (code) => mainWindow.webContents.executeJavaScript(code);
+  const petEntry = () => {
+    const list = getPetWindows() || [];
+    return list.find((entry) => entry && entry.win && !entry.win.isDestroyed()) || null;
+  };
+  const petJs = (code) => {
+    const entry = petEntry();
+    if (!entry) return Promise.reject(new Error('нет окна питомца'));
+    return entry.win.webContents.executeJavaScript(code);
+  };
+
+  try {
+    server = http.createServer((req, res) => {
+      let raw = '';
+      req.setEncoding('utf8');
+      req.on('data', (chunk) => { raw += chunk; });
+      req.on('end', () => {
+        let body = null;
+        try { body = JSON.parse(raw); } catch (err) { body = null; }
+        requests.push({
+          method: req.method,
+          url: req.url,
+          authorization: req.headers.authorization || '',
+          body: body
+        });
+
+        const respond = () => {
+          if (res.writableEnded || res.destroyed) return;
+          if (serverMode === 'unauthorized') {
+            res.writeHead(401, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: { message: 'Invalid API key' } }));
+            return;
+          }
+          if (serverMode === 'empty') {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: '' } }] }));
+            return;
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({
+            choices: [{ message: { role: 'assistant', content: replyText } }]
+          }));
+        };
+
+        if (delayMs > 0) setTimeout(respond, delayMs);
+        else respond();
+      });
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = server.address().port;
+    const baseUrl = 'http://127.0.0.1:' + port + '/v1';
+
+    const bootOk = await waitFor(async () => {
+      return await mainJs(`document.readyState === 'complete' &&
+        typeof DATA !== 'undefined' && Array.isArray(DATA.messages) &&
+        !!document.getElementById('ai-save')`);
+    }, 6000);
+    check('окно приложения загружено', bootOk);
+    // Даём boot дописать начальные миграции, прежде чем менять файл напрямую.
+    await wait(1500);
+
+    // Исходное состояние для проверки: чистые сообщения, одна известная запись
+    // памяти, основной режим без ключа. В конце файлы вернутся как были.
+    const startData = store.load();
+    if (!startData) throw new Error('файл данных не создан');
+    startData.messages = [];
+    startData.records = [{
+      id: 'ai-test-record',
+      section: 'Опыт',
+      title: TEST_RECORD_TITLE,
+      body: 'Сроки и отчёт: проверочная запись про память и нейросеть.',
+      date: '1 янв',
+      source: 'проверка',
+      shareable: false
+    }].concat(Array.isArray(startData.records) ? startData.records : []);
+    startData.ai = { mode: 'openrouter', baseUrl: '', model: ai.DEFAULT_MODEL };
+    store.save(startData);
+    secretStore.clear();
+
+    await mainJs(`(async () => {
+      await reloadData();
+      fillAiForm();
+      await refreshAiStatus();
+      return true;
+    })()`);
+    await mainJs(`document.querySelector('[data-screen="chat"]').click()`);
+
+    // --- 1. Настройки по умолчанию и основной режим без ключа ---
+    const initialUi = await mainJs(`(() => {
+      return {
+        openrouter: document.getElementById('ai-mode-openrouter').checked,
+        custom: document.getElementById('ai-mode-custom').checked,
+        urlHidden: document.getElementById('ai-url-field').hidden,
+        model: document.getElementById('ai-model').value,
+        keyType: document.getElementById('ai-key').type,
+        keyValue: document.getElementById('ai-key').value,
+        clearDisabled: document.getElementById('ai-clear-key').disabled
+      };
+    })()`);
+    check('по умолчанию выбран основной режим OpenRouter',
+      initialUi.openrouter && !initialUi.custom && initialUi.urlHidden,
+      JSON.stringify(initialUi));
+    check('по умолчанию подставлена бесплатная модель',
+      initialUi.model === ai.DEFAULT_MODEL, initialUi.model);
+    check('поле ключа скрыто точками и пустое',
+      initialUi.keyType === 'password' && initialUi.keyValue === '');
+    check('без ключа кнопка очистки недоступна', initialUi.clearDisabled);
+
+    const status0 = await mainJs(`window.keeper.aiStatus()`);
+    check('шифрование Windows доступно', status0 && status0.encryptionAvailable === true,
+      JSON.stringify(status0));
+    check('ключа пока нет', status0 && status0.hasKey === false);
+
+    const endpoint = ai.endpointFor({ mode: 'openrouter' });
+    check('основной режим обращается к OpenRouter',
+      endpoint === 'https://openrouter.ai/api/v1/chat/completions', endpoint);
+
+    const shortBuilt = ai.buildChatMessages({
+      messages: [{ id: 'm-short', from: 'user', text: 'и в на' }],
+      records: startData.records,
+      pet: { name: 'Тим' },
+      pets: []
+    }, 'm-short');
+    check('вопрос из коротких слов получает те же записи памяти, что карточка',
+      shortBuilt.ok && shortBuilt.messages[0].content.indexOf(TEST_RECORD_TITLE) !== -1);
+
+    let before = store.load().messages.length;
+    await mainJs(`(() => {
+      document.getElementById('chat-input').value = 'Привет без ключа';
+      document.getElementById('chat-send').click();
+      return true;
+    })()`);
+    check('без ключа сообщение пользователя сохраняется',
+      await waitFor(() => store.load().messages.length === before + 1, 3000));
+    check('без ключа показано примечание про ключ',
+      await waitFor(async () => {
+        const text = await mainJs(`(document.querySelector('#chat-scroll .msg-note') || {}).textContent || ''`);
+        return text.indexOf('Ключ нейросети не задан') !== -1;
+      }, 3000));
+    check('без ключа ответ нейросети не выдуман',
+      store.load().messages.length === before + 1);
+    check('без ключа не было запросов к API', requests.length === 0);
+
+    // --- 2. Своя настройка: адрес, модель, ключ (через форму) ---
+    await mainJs(`document.querySelector('[data-screen="settings"]').click()`);
+    await mainJs(`(() => {
+      document.getElementById('ai-mode-custom').click();
+      const set = (id, value) => { document.getElementById(id).value = value; };
+      set('ai-base-url', ${JSON.stringify(baseUrl + '/')});
+      set('ai-model', ${JSON.stringify(TEST_MODEL)});
+      set('ai-key', ${JSON.stringify(TEST_KEY)});
+      document.getElementById('ai-save').click();
+      return true;
+    })()`);
+
+    check('адрес API показывается в своём режиме',
+      await mainJs(`document.getElementById('ai-url-field').hidden === false`));
+    const savedConfig = await waitFor(() => {
+      const d = store.load();
+      return !!(d && d.ai && d.ai.mode === 'custom' && d.ai.model === TEST_MODEL &&
+        fs.existsSync(keyFile));
+    }, 5000);
+    check('свои настройки и ключ сохранены', savedConfig);
+    const saved = store.load();
+    check('адрес API нормализован без хвостового слэша',
+      saved.ai.baseUrl === baseUrl, saved.ai.baseUrl);
+
+    const diskText = fs.readFileSync(dataFile, 'utf8');
+    const keyBytes = fs.readFileSync(keyFile);
+    check('ключа нет открытым текстом в data.json', diskText.indexOf(TEST_KEY) === -1);
+    check('ключа нет открытым текстом в файле ключа',
+      !keyBytes.includes(Buffer.from(TEST_KEY)) && keyBytes.length > 0,
+      'bytes=' + keyBytes.length);
+    check('ключ шифруется и читается главным процессом',
+      (await secretStore.load()) === TEST_KEY);
+    const status1 = await mainJs(`window.keeper.aiStatus()`);
+    check('статус ключа: сохранён, без открытого ключа',
+      status1 && status1.hasKey === true &&
+      JSON.stringify(status1).indexOf(TEST_KEY) === -1,
+      JSON.stringify({ hasKey: status1 && status1.hasKey, encryptionAvailable: status1 && status1.encryptionAvailable }));
+    const uiAfterSave = await mainJs(`(() => ({
+      keyValue: document.getElementById('ai-key').value,
+      hint: document.getElementById('ai-key-hint').textContent,
+      status: document.getElementById('ai-status').textContent,
+      saveDisabled: document.getElementById('ai-save').disabled
+    }))()`);
+    check('после сохранения поле ключа очищено, статус показывает шифрование',
+      uiAfterSave.keyValue === '' && uiAfterSave.hint.indexOf('зашифрован') !== -1 &&
+      uiAfterSave.status.indexOf('сохранены') !== -1 && !uiAfterSave.saveDisabled,
+      JSON.stringify(uiAfterSave));
+    const loadedInWindow = await mainJs(`window.keeper.load()`);
+    check('ключ не попадает в данные, которые видит окно',
+      JSON.stringify(loadedInWindow).indexOf(TEST_KEY) === -1);
+
+    // --- 3. Проверить связь ---
+    requests.length = 0;
+    await mainJs(`document.getElementById('ai-test').click()`);
+    check('проверка связи прошла',
+      await waitFor(async () => {
+        const text = await mainJs(`document.getElementById('ai-status').textContent`);
+        return text.indexOf('Связь есть') !== -1;
+      }, 5000), await mainJs(`document.getElementById('ai-status').textContent`));
+    const testRequest = requests[0];
+    check('проверка связи отправила запрос с ключом и моделью',
+      requests.length === 1 && testRequest.url === '/v1/chat/completions' &&
+      testRequest.authorization === 'Bearer ' + TEST_KEY &&
+      testRequest.body && testRequest.body.model === TEST_MODEL,
+      JSON.stringify({ count: requests.length, url: testRequest && testRequest.url,
+        model: testRequest && testRequest.body && testRequest.body.model,
+        auth: testRequest && testRequest.authorization ? 'есть' : 'нет' }));
+
+    // Снимок карточки «Нейросеть» в своём режиме — для просмотра глазами.
+    await mainJs(`(() => {
+      const card = document.getElementById('ai-mode-openrouter').closest('.card');
+      if (card) card.scrollIntoView({ block: 'start' });
+      return true;
+    })()`);
+    await wait(250);
+    const settingsShotPath = path.join(os.tmpdir(), 'keeper_ai_settings.png');
+    const settingsShot = await mainWindow.webContents.capturePage();
+    fs.writeFileSync(settingsShotPath, settingsShot.toPNG());
+
+    // --- 4. Ответ в «Разговоре» с памятью и «печатает…» ---
+    await mainJs(`document.querySelector('[data-screen="chat"]').click()`);
+    requests.length = 0;
+    serverMode = 'reply';
+    replyText = 'Помню: помогла проверка памяти и сроков.';
+    delayMs = 1200;
+    const beforeUser = store.load().messages.filter((m) => m.from === 'user').length;
+    const beforePet = store.load().messages.filter((m) => m.from === 'pet').length;
+    const QUERY = 'Что помогло с проверкой памяти для нейросети?';
+    await mainJs(`(() => {
+      document.getElementById('chat-input').value = ${JSON.stringify(QUERY)};
+      document.getElementById('chat-send').click();
+      return true;
+    })()`);
+    check('вопрос сохраняется в историю',
+      await waitFor(() => store.load().messages.filter((m) => m.from === 'user').length === beforeUser + 1, 3000));
+    const typingShown = await waitFor(async () => {
+      return await mainJs(`!!document.querySelector('#chat-scroll .msg-typing')`);
+    }, 3000);
+    check('пока ждём ответ, показано «печатает…»', typingShown);
+    const replySaved = await waitFor(() => {
+      const list = store.load().messages;
+      const last = list[list.length - 1];
+      return list.filter((m) => m.from === 'pet').length === beforePet + 1 &&
+        last && last.from === 'pet' && last.text === replyText;
+    }, 7000);
+    check('ответ модели сохранён в историю от имени питомца', replySaved);
+    await waitFor(async () => {
+      const text = await mainJs(`(() => {
+        const rows = document.querySelectorAll('#chat-scroll .msg-pet:not(.msg-typing)');
+        return rows.length ? rows[rows.length - 1].textContent : '';
+      })()`);
+      return text.indexOf(replyText) !== -1;
+    }, 3000);
+    const chatAfterReply = await mainJs(`(() => ({
+      lastPet: (() => {
+        const rows = document.querySelectorAll('#chat-scroll .msg-pet:not(.msg-typing)');
+        return rows.length ? rows[rows.length - 1].textContent : '';
+      })(),
+      memoryCard: (() => {
+        const cards = document.querySelectorAll('#chat-scroll .memory-card');
+        return cards.length ? cards[cards.length - 1].textContent : '';
+      })(),
+      hasMemoryCard: document.querySelectorAll('#chat-scroll .memory-card').length > 0,
+      typing: !!document.querySelector('#chat-scroll .msg-typing')
+    }))()`);
+    check('ответ виден в «Разговоре»',
+      chatAfterReply.lastPet.indexOf(replyText) !== -1, chatAfterReply.lastPet);
+    check('карточка найденной памяти остаётся после ответа',
+      chatAfterReply.hasMemoryCard &&
+      chatAfterReply.memoryCard.indexOf(TEST_RECORD_TITLE) !== -1);
+    check('после ответа «печатает…» исчезает', !chatAfterReply.typing);
+
+    const chatRequest = requests[0];
+    const sys = chatRequest && chatRequest.body && Array.isArray(chatRequest.body.messages)
+      ? chatRequest.body.messages[0] : null;
+    const sentMessages = chatRequest && chatRequest.body && Array.isArray(chatRequest.body.messages)
+      ? chatRequest.body.messages.slice(1) : [];
+    check('в модель ушли последние сообщения и найденная память',
+      chatRequest && chatRequest.url === '/v1/chat/completions' &&
+      chatRequest.authorization === 'Bearer ' + TEST_KEY &&
+      chatRequest.body.model === TEST_MODEL &&
+      !!sys && sys.role === 'system' && sys.content.indexOf(TEST_RECORD_TITLE) !== -1 &&
+      sentMessages.length >= 2 &&
+      sentMessages[sentMessages.length - 1].role === 'user' &&
+      sentMessages[sentMessages.length - 1].content === QUERY,
+      JSON.stringify({
+        url: chatRequest && chatRequest.url,
+        model: chatRequest && chatRequest.body && chatRequest.body.model,
+        hasRecord: !!(sys && sys.content.indexOf(TEST_RECORD_TITLE) !== -1),
+        history: sentMessages.length
+      }));
+
+    // --- 5. Ответ в пузыре питомца ---
+    const petReady = await waitFor(async () => {
+      const entry = petEntry();
+      if (!entry) return false;
+      const ready = await petJs(`document.readyState === 'complete' && typeof openBubble === 'function'`);
+      return ready === true;
+    }, 8000);
+    check('окно питомца готово', petReady);
+    await petJs(`document.getElementById('pet').click()`);
+    check('пузырь питомца открылся',
+      await waitFor(() => petJs(`!document.getElementById('bubble').hidden`), 3000));
+
+    requests.length = 0;
+    serverMode = 'reply';
+    replyText = 'Ответ из пузыря: всё получится.';
+    delayMs = 0;
+    const beforeBubblePet = store.load().messages.filter((m) => m.from === 'pet').length;
+    const BUBBLE_QUERY = 'Вопрос из пузыря питомца';
+    await petJs(`(() => {
+      document.getElementById('bubble-input').value = ${JSON.stringify(BUBBLE_QUERY)};
+      document.getElementById('bubble-send').click();
+      return true;
+    })()`);
+    check('вопрос из пузыря получил ответ модели',
+      await waitFor(() => {
+        const list = store.load().messages;
+        const last = list[list.length - 1];
+        return list.filter((m) => m.from === 'pet').length === beforeBubblePet + 1 &&
+          last && last.from === 'pet' && last.text === replyText;
+      }, 7000));
+    await waitFor(async () => {
+      const st = await petJs(`(() => {
+        const list = document.getElementById('bubble-list');
+        const users = list.querySelectorAll('.bubble-msg-user');
+        const pets = list.querySelectorAll('.bubble-msg-pet');
+        return {
+          lastUser: users.length ? users[users.length - 1].textContent : '',
+          lastPet: pets.length ? pets[pets.length - 1].textContent : '',
+          noteHidden: document.getElementById('bubble-note').hidden,
+          typing: !!list.querySelector('.bubble-typing')
+        };
+      })()`);
+      return st.lastPet.indexOf(replyText) !== -1 && !st.typing;
+    }, 4000);
+    const bubbleState = await petJs(`(() => {
+      const list = document.getElementById('bubble-list');
+      const users = list.querySelectorAll('.bubble-msg-user');
+      const pets = list.querySelectorAll('.bubble-msg-pet');
+      return {
+        lastUser: users.length ? users[users.length - 1].textContent : '',
+        lastPet: pets.length ? pets[pets.length - 1].textContent : '',
+        noteHidden: document.getElementById('bubble-note').hidden,
+        typing: !!list.querySelector('.bubble-typing')
+      };
+    })()`);
+    check('ответ и вопрос видны в пузыре',
+      bubbleState.lastUser.indexOf(BUBBLE_QUERY) !== -1 &&
+      bubbleState.lastPet.indexOf(replyText) !== -1,
+      JSON.stringify(bubbleState));
+    check('в настроенной нейросети пузырь не пишет «нужен ключ»',
+      bubbleState.noteHidden && !bubbleState.typing);
+    const bubbleRequest = requests[0];
+    const bubbleMessages = bubbleRequest && bubbleRequest.body && Array.isArray(bubbleRequest.body.messages)
+      ? bubbleRequest.body.messages.slice(1) : [];
+    check('в пузыре модель получила историю разговора',
+      bubbleMessages.some((m) => m.role === 'assistant' && m.content.indexOf('Помню: помогла проверка') !== -1) &&
+      bubbleMessages[bubbleMessages.length - 1].content === BUBBLE_QUERY,
+      'история=' + bubbleMessages.length);
+
+    // Снимок пузыря с настоящим ответом модели — для просмотра глазами.
+    const bubbleRect = await petJs(`(() => {
+      const b = document.getElementById('bubble').getBoundingClientRect();
+      const p = document.getElementById('pet').getBoundingClientRect();
+      return {
+        x: Math.max(0, Math.floor(Math.min(b.left, p.left) - 8)),
+        y: Math.max(0, Math.floor(Math.min(b.top, p.top) - 8)),
+        width: Math.max(1, Math.ceil(Math.max(b.right, p.right) + 8) -
+          Math.max(0, Math.floor(Math.min(b.left, p.left) - 8))),
+        height: Math.max(1, Math.ceil(Math.max(b.bottom, p.bottom) + 8) -
+          Math.max(0, Math.floor(Math.min(b.top, p.top) - 8)))
+      };
+    })()`);
+    const bubbleShotPath = path.join(os.tmpdir(), 'keeper_ai_bubble.png');
+    const bubbleShot = await petEntry().win.webContents.capturePage(bubbleRect);
+    fs.writeFileSync(bubbleShotPath, bubbleShot.toPNG());
+
+    // --- 6. Ошибка API: сообщение видно, поддельного ответа нет ---
+    await mainJs(`document.querySelector('[data-screen="chat"]').click()`);
+    serverMode = 'unauthorized';
+    delayMs = 0;
+    requests.length = 0;
+    const beforeErrPet = store.load().messages.filter((m) => m.from === 'pet').length;
+    const beforeErrUser = store.load().messages.filter((m) => m.from === 'user').length;
+    await mainJs(`(() => {
+      document.getElementById('chat-input').value = 'Вопрос с плохим ключом';
+      document.getElementById('chat-send').click();
+      return true;
+    })()`);
+    await waitFor(() => store.load().messages.filter((m) => m.from === 'user').length === beforeErrUser + 1, 3000);
+    const errorShown = await waitFor(async () => {
+      const text = await mainJs(`(document.querySelector('#chat-scroll .msg-note') || {}).textContent || ''`);
+      return text.indexOf('Ключ не подошёл') !== -1;
+    }, 5000);
+    check('ошибка API показана человеку', errorShown);
+    await wait(350);
+    check('при ошибке API поддельный ответ не записан',
+      store.load().messages.filter((m) => m.from === 'pet').length === beforeErrPet &&
+      requests.length === 1);
+    check('после ошибки «печатает…» исчезает',
+      await mainJs(`!document.querySelector('#chat-scroll .msg-typing')`));
+
+    serverMode = 'reply';
+    replyText = 'Ответ после ошибки.';
+    await mainJs(`(() => {
+      document.getElementById('chat-input').value = 'Повторный вопрос';
+      document.getElementById('chat-send').click();
+      return true;
+    })()`);
+    check('после ошибки следующий запрос снова работает',
+      await waitFor(() => {
+        const list = store.load().messages;
+        const last = list[list.length - 1];
+        return last && last.from === 'pet' && last.text === replyText;
+      }, 7000));
+    check('примечание об ошибке снято после успешного ответа',
+      await waitFor(async () => {
+        const text = await mainJs(`(document.querySelector('#chat-scroll .msg-note') || {}).textContent || ''`);
+        return text.indexOf('Ключ не подошёл') === -1;
+      }, 3000));
+
+    // --- 7. Своя локальная модель без ключа + очистка ключа ---
+    await mainJs(`document.querySelector('[data-screen="settings"]').click()`);
+    await mainJs(`(() => {
+      document.getElementById('ai-clear-key').click();
+      document.getElementById('ai-clear-key').click();
+      return true;
+    })()`);
+    check('ключ очищается из файла',
+      await waitFor(() => !fs.existsSync(keyFile), 4000));
+    check('после очистки статус «ключа нет»',
+      await waitFor(async () => {
+        const status = await mainJs(`window.keeper.aiStatus()`);
+        return status && status.hasKey === false;
+      }, 4000));
+    check('после очистки поле ключа и подсказка обновлены',
+      await waitFor(async () => {
+        const st = await mainJs(`({
+          value: document.getElementById('ai-key').value,
+          hint: document.getElementById('ai-key-hint').textContent,
+          placeholder: document.getElementById('ai-key').placeholder
+        })`);
+        return st.value === '' && st.hint.indexOf('Ключ сохранён') === -1 &&
+          st.placeholder.indexOf('сохранён') === -1;
+      }, 3000));
+
+    requests.length = 0;
+    await mainJs(`document.getElementById('ai-test').click()`);
+    check('своя модель без ключа проходит проверку связи',
+      await waitFor(async () => {
+        const text = await mainJs(`document.getElementById('ai-status').textContent`);
+        return text.indexOf('Связь есть') !== -1;
+      }, 5000), await mainJs(`document.getElementById('ai-status').textContent`));
+    check('без ключа заголовок Authorization не отправляется',
+      requests.length === 1 && requests[0].authorization === '',
+      'запросов=' + requests.length);
+
+    requests.length = 0;
+    replyText = 'Локальная модель отвечает без ключа.';
+    await mainJs(`document.querySelector('[data-screen="chat"]').click()`);
+    await mainJs(`(() => {
+      document.getElementById('chat-input').value = 'Вопрос к локальной модели';
+      document.getElementById('chat-send').click();
+      return true;
+    })()`);
+    check('своя модель без ключа отвечает в разговоре',
+      await waitFor(() => {
+        const list = store.load().messages;
+        const last = list[list.length - 1];
+        return last && last.from === 'pet' && last.text === replyText;
+      }, 7000) && requests.length === 1 && requests[0].authorization === '');
+
+    // --- 8. Возврат в основной режим ---
+    await mainJs(`document.querySelector('[data-screen="settings"]').click()`);
+    await mainJs(`(() => {
+      document.getElementById('ai-mode-openrouter').click();
+      document.getElementById('ai-model').value = ${JSON.stringify(ai.DEFAULT_MODEL)};
+      document.getElementById('ai-save').click();
+      return true;
+    })()`);
+    check('основной режим снова сохраняется',
+      await waitFor(async () => {
+        const d = store.load();
+        const disabled = await mainJs(`document.getElementById('ai-save').disabled`);
+        return !!(d && d.ai && d.ai.mode === 'openrouter' &&
+          d.ai.model === ai.DEFAULT_MODEL) && disabled === false;
+      }, 5000));
+    const finalUi = await mainJs(`({
+      urlHidden: document.getElementById('ai-url-field').hidden,
+      openrouter: document.getElementById('ai-mode-openrouter').checked,
+      saveDisabled: document.getElementById('ai-save').disabled
+    })`);
+    check('в основном режиме поле адреса скрыто',
+      finalUi.urlHidden && finalUi.openrouter && !finalUi.saveDisabled,
+      JSON.stringify(finalUi));
+
+    console.log('AITEST: ' + JSON.stringify({
+      settingsShot: settingsShotPath,
+      bubbleShot: bubbleShotPath,
+      checks: checks,
+      failed: checks.filter((c) => !c.ok).map((c) => c.name)
+    }));
+  } catch (err) {
+    console.log('AITEST: FAILED ' + (err && err.message ? err.message : err) +
+      ' checks=' + JSON.stringify(checks));
+  } finally {
+    try {
+      if (server) {
+        if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
+        server.close();
+      }
+    } catch (err) { /* сервер уже закрыт */ }
+    try {
+      for (const [file, bytes] of filesSnapshot) {
+        if (bytes === null) {
+          if (fs.existsSync(file)) fs.unlinkSync(file);
+        } else {
+          fs.mkdirSync(path.dirname(file), { recursive: true });
+          fs.writeFileSync(file, bytes);
+        }
+      }
+    } catch (err) {
+      console.log('AITEST: cleanup failed ' + (err && err.message ? err.message : err));
+    }
+    app.quit();
+  }
+}
+
+module.exports = { runUiTest, runMemoryTest, runProgressTest, runKnowledgeTest, runCapsuleTest, runPetTest, runAiTest };

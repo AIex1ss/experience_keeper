@@ -169,7 +169,7 @@ html, body {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-height: 88px;
+  max-height: 132px;
   overflow-y: auto;
 }
 
@@ -187,15 +187,35 @@ html, body {
 }
 
 .bubble-msg {
-  align-self: flex-end;
   max-width: 100%;
   box-sizing: border-box;
   padding: 6px 9px;
-  background: #EEF6F0;
   border-radius: 10px;
   font-size: 12.5px;
   line-height: 1.35;
   overflow-wrap: anywhere;
+}
+
+.bubble-msg-user {
+  align-self: flex-end;
+  background: #EEF6F0;
+  border-bottom-right-radius: 4px;
+}
+
+.bubble-msg-pet {
+  align-self: flex-start;
+  background: #F3F1EB;
+  color: #2C3A34;
+  border-bottom-left-radius: 4px;
+}
+
+.bubble-typing {
+  align-self: flex-start;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: #6B7A72;
+  font-style: italic;
+  padding: 2px 4px;
 }
 
 .bubble-msg-time {
@@ -222,6 +242,11 @@ html, body {
 
 .bubble-note[hidden] {
   display: none;
+}
+
+.bubble-note.is-error {
+  color: #9C3F2C;
+  background: #FBEDE8;
 }
 
 .bubble-form {

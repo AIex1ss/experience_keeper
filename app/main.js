@@ -1,10 +1,12 @@
 // Главный процесс приложения.
 // Здесь создаются окна: обычное окно приложения и прозрачный слой с питомцем.
 
-const { app, BrowserWindow, screen, Menu, ipcMain, dialog } = require('electron');
+const { app, BrowserWindow, screen, Menu, ipcMain, dialog, safeStorage } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { createStore } = require('./store');
+const { createSecretStore } = require('./secret');
+const ai = require('./ai');
 const { buildCapsule } = require('./capsule');
 
 // Вывод в консоль не должен ронять приложение: если терминал закрыли или
@@ -26,6 +28,9 @@ if (!process.argv.some((arg) => arg === '--user-data-dir' || arg.startsWith('--u
 
 // Файл данных: папка приложения в профиле Windows.
 const store = createStore(path.join(app.getPath('userData'), 'data.json'));
+
+// Ключ нейросети лежит отдельно от данных и только в зашифрованном виде.
+const secretStore = createSecretStore(path.join(app.getPath('userData'), 'ai-key.bin'), safeStorage);
 
 // Размер рабочего стола без панели задач (в CSS-пикселях, с учётом масштаба Windows).
 // workArea, а не workAreaSize: у неё есть x и y — по ним окно питомца ставится
@@ -428,6 +433,113 @@ function notifyDataChanged(sender) {
       win.webContents.send('data:changed');
     }
   }
+}
+
+function sendToAllWindows(channel, payload) {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
+      win.webContents.send(channel, payload);
+    }
+  }
+}
+
+// --- нейросеть: очередь ответов и состояние для окон ---
+// Вопросы пользователя сохраняются сразу (chat:send), а ответ модели идёт
+// следом в очереди: так два быстрых сообщения не перемешают историю и не
+// потеряются. Пока очередь не пуста, окна показывают «печатает…».
+
+let aiSeq = 0;
+let aiPending = 0;
+let aiLastError = null;
+let aiChain = Promise.resolve();
+
+function nextMessageId() {
+  aiSeq += 1;
+  return 'm-' + Date.now().toString(36) + '-' + aiSeq;
+}
+
+function clockTime() {
+  const now = new Date();
+  return String(now.getHours()).padStart(2, '0') + ':' +
+    String(now.getMinutes()).padStart(2, '0');
+}
+
+function broadcastAiState() {
+  sendToAllWindows('ai:state', { pending: aiPending > 0, error: aiLastError });
+}
+
+async function readAiKey() {
+  try {
+    return { ok: true, key: (await secretStore.load()) || '' };
+  } catch (err) {
+    const code = err && err.code;
+    const message = code === 'NO_ENCRYPTION'
+      ? 'Шифрование Windows недоступно — сохранённый ключ прочитать нельзя.'
+      : 'Сохранённый ключ не удалось расшифровать — введите его заново в настройках.';
+    return { ok: false, error: message };
+  }
+}
+
+// Готова ли нейросеть к запросу. Возвращает конфиг и ключ или понятную
+// причину, почему ответа не будет (её показываем вместо ответа).
+async function prepareAi(data) {
+  const normalized = ai.normalizeConfig(data && data.ai);
+  if (!normalized.ok) {
+    return { ok: false, notice: 'Настройки нейросети: ' + normalized.error };
+  }
+  const keyInfo = await readAiKey();
+  if (!keyInfo.ok) return { ok: false, notice: keyInfo.error };
+  if (normalized.config.mode === 'openrouter' && !keyInfo.key) {
+    return { ok: false, notice: 'Ключ нейросети не задан — откройте «Настройки» → «Нейросеть».' };
+  }
+  return { ok: true, config: normalized.config, key: keyInfo.key };
+}
+
+function queueAiReply(targetId) {
+  aiChain = aiChain.then(async () => {
+    try {
+      const data = store.load();
+      if (!data) throw new Error('файл данных не найден');
+      const prep = await prepareAi(data);
+      if (!prep.ok) {
+        aiLastError = prep.notice;
+        return;
+      }
+      const built = ai.buildChatMessages(data, targetId);
+      if (!built.ok) {
+        aiLastError = built.error;
+        return;
+      }
+      const result = await ai.chatCompletion({
+        config: prep.config,
+        apiKey: prep.key,
+        messages: built.messages,
+        maxTokens: 450
+      });
+      if (!result.ok) {
+        aiLastError = result.error;
+        return;
+      }
+
+      const fresh = store.load();
+      if (!fresh || !Array.isArray(fresh.messages)) throw new Error('файл данных не найден');
+      fresh.messages.push({
+        id: nextMessageId(),
+        from: 'pet',
+        text: result.text,
+        time: clockTime()
+      });
+      store.save(fresh);
+      aiLastError = null;
+      sendToAllWindows('data:changed');
+    } catch (err) {
+      aiLastError = 'Не удалось получить ответ: ' + (err && err.message ? err.message : String(err));
+    } finally {
+      aiPending = Math.max(0, aiPending - 1);
+      broadcastAiState();
+    }
+  });
+  return aiChain;
 }
 
 // Сообщения чата — единственное, что пишут оба окна. Если главное окно
@@ -893,10 +1005,11 @@ app.whenReady().then(() => {
   });
   ipcMain.handle('store:path', () => store.file());
 
-  // Сообщение из пузыря питомца. Дописываем в файл здесь, в главном процессе:
-  // два быстрых сообщения не затрут друг друга, а окно не перезапишет чужие
-  // изменения своей устаревшей копией данных.
-  ipcMain.handle('chat:append', (event, message) => {
+  // Сообщение пользователя из главного окна или пузыря питомца. Дописываем
+  // в файл здесь, в главном процессе: два быстрых сообщения не затрут друг
+  // друга, а устаревшая копия данных из окна не перезапишет чужие правки.
+  // Ответ нейросети идёт следом в очереди и приходит окнам через data:changed.
+  ipcMain.handle('chat:send', async (event, message) => {
     try {
       const data = store.load();
       if (!data) return { ok: false, error: 'файл данных не найден' };
@@ -907,14 +1020,114 @@ app.whenReady().then(() => {
       const text = message && typeof message.text === 'string' ? message.text.trim() : '';
       if (!text) return { ok: false, error: 'пустое сообщение' };
 
+      const id = nextMessageId();
       data.messages.push({
+        id: id,
         from: 'user',
         text: text,
-        time: message && typeof message.time === 'string' ? message.time : ''
+        time: message && typeof message.time === 'string' ? message.time : clockTime()
       });
       store.save(data);
       notifyDataChanged(event.sender);
-      return { ok: true };
+
+      const prep = await prepareAi(data);
+      if (!prep.ok) {
+        return { ok: true, replyPending: false, notice: prep.notice };
+      }
+
+      aiLastError = null;
+      aiPending += 1;
+      broadcastAiState();
+      queueAiReply(id);
+      return { ok: true, replyPending: true };
+    } catch (err) {
+      return { ok: false, error: err && err.message ? err.message : String(err) };
+    }
+  });
+
+  // Ключ нейросети: окна могут только сохранить/очистить/спросить статус,
+  // открытый ключ обратно в окна не возвращается.
+  ipcMain.handle('ai:set-key', async (_event, key) => {
+    try {
+      if (typeof key !== 'string') return { ok: false, error: 'Ключ должен быть строкой.' };
+      const value = key.trim();
+      if (!value) return { ok: false, error: 'Введите ключ.' };
+      if (value.length > 4096 || /\s/.test(value)) {
+        return { ok: false, error: 'Ключ должен быть одной строкой без пробелов и переводов строк.' };
+      }
+      if (!(await secretStore.available())) {
+        return { ok: false, error: 'Шифрование Windows недоступно — ключ не сохранён.' };
+      }
+      await secretStore.save(value);
+      return { ok: true, hasKey: true };
+    } catch (err) {
+      return { ok: false, error: err && err.message ? err.message : String(err) };
+    }
+  });
+
+  ipcMain.handle('ai:clear-key', () => {
+    try {
+      secretStore.clear();
+      return { ok: true, hasKey: false };
+    } catch (err) {
+      return { ok: false, error: err && err.message ? err.message : String(err) };
+    }
+  });
+
+  ipcMain.handle('ai:status', async () => {
+    const encryptionAvailable = await secretStore.available();
+    if (!encryptionAvailable) {
+      return {
+        ok: true,
+        encryptionAvailable: false,
+        hasKey: false,
+        keyError: 'Шифрование Windows недоступно.'
+      };
+    }
+    try {
+      const key = await secretStore.load();
+      return { ok: true, encryptionAvailable: true, hasKey: !!key, keyError: '' };
+    } catch (err) {
+      return {
+        ok: true,
+        encryptionAvailable: true,
+        hasKey: false,
+        keyError: err && err.message ? err.message : 'Сохранённый ключ не удалось расшифровать.'
+      };
+    }
+  });
+
+  // «Проверить связь»: реальный короткий запрос с настройками из формы.
+  // Ключ из поля не сохраняется, а пустое поле означает «взять сохранённый».
+  ipcMain.handle('ai:test', async (_event, payload) => {
+    try {
+      const normalized = ai.normalizeConfig(payload && payload.config ? payload.config : {});
+      if (!normalized.ok) return { ok: false, error: normalized.error };
+
+      const typedKey = payload && typeof payload.key === 'string' ? payload.key.trim() : '';
+      if (typedKey && (typedKey.length > 4096 || /\s/.test(typedKey))) {
+        return { ok: false, error: 'Ключ должен быть одной строкой без пробелов и переводов строк.' };
+      }
+
+      let key = typedKey;
+      if (!key) {
+        const keyInfo = await readAiKey();
+        if (!keyInfo.ok) return { ok: false, error: keyInfo.error };
+        key = keyInfo.key;
+      }
+      if (normalized.config.mode === 'openrouter' && !key) {
+        return { ok: false, error: 'Ключ нейросети не задан — вставьте ключ OpenRouter.' };
+      }
+
+      const result = await ai.chatCompletion({
+        config: normalized.config,
+        apiKey: key,
+        messages: [{ role: 'user', content: 'Ответь коротко: связь есть.' }],
+        maxTokens: 64,
+        timeoutMs: 30000
+      });
+      if (!result.ok) return { ok: false, error: result.error };
+      return { ok: true, model: normalized.config.model };
     } catch (err) {
       return { ok: false, error: err && err.message ? err.message : String(err) };
     }
@@ -1190,6 +1403,7 @@ app.whenReady().then(() => {
   if (process.argv.includes('--knowledge-test')) require('./test').runKnowledgeTest({ mainWindow, app, store });
   if (process.argv.includes('--capsule-test')) require('./test').runCapsuleTest({ mainWindow, app, store });
   if (process.argv.includes('--pet-test')) require('./test').runPetTest({ app, store, getMain: () => mainWindow, getPetWindows: () => petEntries, petState: petState, syncPetMouseAt: syncPetMouseAt });
+  if (process.argv.includes('--ai-test')) require('./test').runAiTest({ mainWindow, app, store, secretStore, ai: ai, getPetWindows: () => petEntries });
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {

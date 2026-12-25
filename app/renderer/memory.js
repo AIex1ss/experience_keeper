@@ -87,3 +87,6 @@ function usedWords(query) {
 }
 
 const MEMORY = { search, usedWords };
+
+// Главный процесс берёт этот же поиск для контекста модели (см. ai.js).
+if (typeof module !== 'undefined' && module.exports) module.exports = MEMORY;

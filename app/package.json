@@ -18,6 +18,8 @@
       "main.js",
       "preload.js",
       "store.js",
+      "secret.js",
+      "ai.js",
       "capsule.js",
       "test.js",
       "renderer/**/*",

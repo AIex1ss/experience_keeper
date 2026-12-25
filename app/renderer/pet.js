@@ -33,7 +33,9 @@ let pointerInside = false;
 let moving = false;
 let sending = false;
 let sitTimer = null;
-let noteShown = false;
+let waitingReply = false;
+let bubbleNotice = '';
+let bubbleNoticeError = false;
 // Последнее известное положение курсора в окне. Нужно, чтобы после закрытия
 // пузыря знать, где курсор на самом деле, а не где он был при открытии.
 let lastX = -1;
@@ -294,16 +296,29 @@ function renderBubble() {
   bubbleList.innerHTML = '';
 
   const messages = data && Array.isArray(data.messages) ? data.messages : [];
-  if (!messages.length) {
+  if (messages.length) {
+    for (const message of messages.slice(-SHOWN_MESSAGES)) {
+      const from = message.from === 'pet' ? 'pet' : 'user';
+      const row = el('div', 'bubble-msg bubble-msg-' + from, message.text);
+      if (message.time) row.append(el('span', 'bubble-msg-time', message.time));
+      bubbleList.append(row);
+    }
+  } else {
     bubbleList.append(el('div', 'bubble-empty', 'Пока пусто. Напишите первым.'));
-    layoutBubble();
-    return;
   }
 
-  for (const message of messages.slice(-SHOWN_MESSAGES)) {
-    const row = el('div', 'bubble-msg', message.text);
-    if (message.time) row.append(el('span', 'bubble-msg-time', message.time));
-    bubbleList.append(row);
+  if (waitingReply) {
+    const name = data && data.pet && data.pet.name ? data.pet.name : 'Питомец';
+    bubbleList.append(el('div', 'bubble-typing', name + ' печатает…'));
+  }
+
+  if (bubbleNotice && !waitingReply) {
+    bubbleNote.textContent = bubbleNotice;
+    bubbleNote.classList.toggle('is-error', bubbleNoticeError);
+    bubbleNote.hidden = false;
+  } else {
+    bubbleNote.hidden = true;
+    bubbleNote.classList.remove('is-error');
   }
 
   bubbleList.scrollTop = bubbleList.scrollHeight;
@@ -376,7 +391,7 @@ async function sendMessage() {
   bubbleError.hidden = true;
 
   try {
-    const answer = await window.keeper.appendMessage({ text: text, time: time });
+    const answer = await window.keeper.sendMessage({ text: text, time: time });
     if (!answer || !answer.ok) {
       // Текст не очищаем: человек не должен набирать его заново.
       showError(answer && answer.error ? answer.error : 'неизвестная ошибка');
@@ -386,14 +401,13 @@ async function sendMessage() {
     // Пока сообщение шло, человек мог начать печатать следующее — его не стираем.
     if (input.value.trim() === text) input.value = '';
 
+    waitingReply = answer.replyPending === true;
+    bubbleNotice = answer.notice || '';
+    bubbleNoticeError = false;
+
     await loadData();
     renderBubbleName();
     renderBubble();
-    if (!noteShown) {
-      noteShown = true;
-      bubbleNote.hidden = false;
-    }
-    layoutBubble();
   } catch (err) {
     showError(err && err.message ? err.message : String(err));
   } finally {
@@ -401,6 +415,24 @@ async function sendMessage() {
     sendButton.disabled = false;
     input.focus();
   }
+}
+
+// Состояние очереди нейросети из главного процесса: пока идёт ответ —
+// «печатает…», ошибка показывается под историей, а не вместо ответа.
+function handleAiState(state) {
+  if (!state) return;
+  waitingReply = state.pending === true;
+  if (waitingReply) {
+    bubbleNotice = '';
+    bubbleNoticeError = false;
+  } else if (state.error) {
+    bubbleNotice = state.error;
+    bubbleNoticeError = true;
+  } else {
+    bubbleNotice = '';
+    bubbleNoticeError = false;
+  }
+  if (bubbleOpen) renderBubble();
 }
 
 /* ===== мышь ===== */
@@ -656,8 +688,14 @@ async function boot() {
     window.keeper.onDataChanged(async () => {
       await loadData();
       renderBubbleName();
+      // Настройки нейросети могли поменять — старое «нужен ключ» больше не актуально.
+      if (!waitingReply && bubbleNotice) {
+        bubbleNotice = '';
+        bubbleNoticeError = false;
+      }
       if (bubbleOpen) renderBubble();
     });
+    window.keeper.onAiState((state) => handleAiState(state));
   }
 
   touch();

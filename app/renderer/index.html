@@ -158,6 +158,59 @@
     </div>
 
     <div class="card">
+      <div class="block-title">Нейросеть</div>
+      <div class="ai-form">
+        <div class="ai-modes" role="radiogroup" aria-label="Режим нейросети">
+          <label class="ai-mode">
+            <input type="radio" name="ai-mode" id="ai-mode-openrouter" value="openrouter" checked>
+            <span>Основной — бесплатно</span>
+          </label>
+          <label class="ai-mode">
+            <input type="radio" name="ai-mode" id="ai-mode-custom" value="custom">
+            <span>Своя</span>
+          </label>
+        </div>
+
+        <div class="ai-field">
+          <label class="ai-label" for="ai-model">Модель</label>
+          <input class="form-input" id="ai-model" type="text" spellcheck="false"
+                 autocomplete="off" placeholder="google/gemma-4-31b-it:free">
+        </div>
+
+        <div class="ai-field" id="ai-url-field" hidden>
+          <label class="ai-label" for="ai-base-url">Адрес API</label>
+          <input class="form-input" id="ai-base-url" type="url" spellcheck="false"
+                 autocomplete="off" placeholder="https://api.groq.com/openai/v1">
+          <div class="ai-hint">
+            OpenAI-совместимый адрес: путь /chat/completions допишется сам.
+            Для локальной модели ключ можно не заполнять.
+          </div>
+        </div>
+
+        <div class="ai-field">
+          <label class="ai-label" for="ai-key">Ключ API</label>
+          <input class="form-input" id="ai-key" type="password" spellcheck="false"
+                 autocomplete="new-password" placeholder="Вставьте ключ">
+          <div class="ai-hint" id="ai-key-hint"></div>
+        </div>
+
+        <div class="ai-actions">
+          <button class="btn btn-primary btn-small" id="ai-save" type="button">Сохранить</button>
+          <button class="btn btn-small" id="ai-test" type="button">Проверить связь</button>
+          <button class="btn btn-small" id="ai-clear-key" type="button">Очистить ключ</button>
+        </div>
+
+        <div class="ai-status" id="ai-status"></div>
+        <div class="ai-hint" id="ai-mode-hint"></div>
+        <div class="ai-hint">
+          В нейросеть уходят последние сообщения и найденные записи памяти.
+          Ключ хранится только на этом компьютере в зашифрованном виде
+          и в капсулу не попадает.
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
       <div class="block-title">Опасная зона</div>
       <div class="cap-row danger-row">
         <span class="cap-name">Удалить все данные и питомца</span>
