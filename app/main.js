@@ -1,12 +1,13 @@
 // Главный процесс приложения.
 // Здесь создаются окна: обычное окно приложения и прозрачный слой с питомцем.
 
-const { app, BrowserWindow, screen, Menu, ipcMain, dialog, safeStorage } = require('electron');
+const { app, BrowserWindow, screen, Menu, ipcMain, dialog, safeStorage, shell, session } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { createStore } = require('./store');
 const { createSecretStore } = require('./secret');
 const ai = require('./ai');
+const voice = require('./voice');
 const { buildCapsule } = require('./capsule');
 
 // Вывод в консоль не должен ронять приложение: если терминал закрыли или
@@ -37,6 +38,19 @@ const secretStore = createSecretStore(path.join(app.getPath('userData'), 'ai-key
 // к правому нижнему углу, а не в центр экрана.
 const area = () => screen.getPrimaryDisplay().workArea;
 
+// Внешние ссылки из интерфейса: открываем только сайт OpenRouter и только
+// в системном браузере, а не новым окном Electron.
+function openExternalSafe(url) {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol === 'https:' && parsed.hostname === 'openrouter.ai') {
+      shell.openExternal(parsed.href).catch(() => {});
+    }
+  } catch (err) {
+    // Некорректный адрес — ничего не открываем.
+  }
+}
+
 // Обычное окно: меню, экраны, весь интерфейс.
 function createMainWindow() {
   const { width: areaW, height: areaH } = area();
@@ -53,6 +67,16 @@ function createMainWindow() {
     webPreferences: {
       preload: path.join(__dirname, 'preload.js')
     }
+  });
+
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    openExternalSafe(url);
+    return { action: 'deny' };
+  });
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    if (url && url.startsWith('file://')) return;
+    event.preventDefault();
+    openExternalSafe(url);
   });
 
   mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
@@ -929,7 +953,7 @@ function openMainWindow(screenName) {
 function runSelfTest() {
   const fs = require('fs');
   const os = require('os');
-  const screens = ['pet', 'chat', 'knowledge', 'capsule', 'pets', 'settings'];
+  const screens = ['pet', 'chat', 'knowledge', 'capsule', 'pets', 'settings', 'guide'];
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
   setTimeout(async () => {
@@ -988,6 +1012,24 @@ function runSelfTest() {
 app.whenReady().then(() => {
   // Убираем стандартное меню Electron (File / Edit / View): в продукте его не будет.
   Menu.setApplicationMenu(null);
+
+  // Микрофон нужен только главному окну («Разговор» → «Голос»). Пузырь
+  // питомца, камера и посторонние запросы разрешения не получают.
+  session.defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
+    const mediaTypes = details && Array.isArray(details.mediaTypes) ? details.mediaTypes : [];
+    const audioOnly = permission === 'media' && mediaTypes.length > 0 &&
+      mediaTypes.every((type) => type === 'audio');
+    const allowed = audioOnly && !!mainWindow && !mainWindow.isDestroyed() &&
+      webContents === mainWindow.webContents;
+    callback(allowed);
+  });
+  if (typeof session.defaultSession.setPermissionCheckHandler === 'function') {
+    session.defaultSession.setPermissionCheckHandler((webContents, permission, requestingOrigin, details) => {
+      const audioOnly = permission === 'media' && !!details && details.mediaType === 'audio';
+      return audioOnly && !!mainWindow && !mainWindow.isDestroyed() &&
+        webContents === mainWindow.webContents;
+    });
+  }
 
   // Окна просят данные через эти два канала. Больше им ничего не разрешено.
   ipcMain.handle('store:load', () => store.load());
@@ -1132,6 +1174,27 @@ app.whenReady().then(() => {
       return { ok: true, model: normalized.config.model };
     } catch (err) {
       return { ok: false, error: err && err.message ? err.message : String(err) };
+    }
+  });
+
+  // Голосовой ввод: локальное распознавание речи в главном процессе.
+  // Звук никуда не отправляется; модель Whisper кэшируется в папке данных.
+  ipcMain.handle('voice:transcribe', async (event, payload) => {
+    try {
+      if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) {
+        return { ok: false, error: 'Голосовой ввод доступен только в основном окне.' };
+      }
+      if (!payload || typeof payload !== 'object') {
+        return { ok: false, error: 'Некорректные данные записи.' };
+      }
+      const cacheDir = path.join(app.getPath('userData'), 'whisper-model');
+      return await voice.transcribePcm16Base64(payload.pcm16Base64, {
+        sampleRate: payload.sampleRate === undefined ? 16000 : Number(payload.sampleRate),
+        cacheDir: cacheDir
+      });
+    } catch (err) {
+      console.log('VOICE: failed ' + String(err && err.message ? err.message : err).slice(0, 300));
+      return { ok: false, error: 'Не удалось распознать речь. Попробуйте ещё раз.' };
     }
   });
 

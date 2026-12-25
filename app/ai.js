@@ -6,7 +6,7 @@ const { net } = require('electron');
 const { search: searchMemory } = require('./renderer/memory.js');
 
 const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
-const DEFAULT_MODEL = 'google/gemma-4-31b-it:free';
+const DEFAULT_MODEL = 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free';
 const DEFAULT_CONFIG = Object.freeze({
   mode: 'openrouter',
   baseUrl: '',

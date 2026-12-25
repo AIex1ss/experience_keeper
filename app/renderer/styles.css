@@ -15,7 +15,7 @@
 *{box-sizing:border-box}
 /* Светлая тема зафиксирована: в тёмной Windows поля ввода иначе получают
    белый системный текст на нашем светлом фоне и он пропадает. */
-input,textarea{color:var(--ink)}
+input,textarea,select{color:var(--ink)}
 input::placeholder,textarea::placeholder{color:var(--muted);opacity:1}
 html,body{height:100%}
 body{
@@ -137,9 +137,19 @@ h1{font-size:23px;margin:0;font-weight:600}
 .chip:hover{border-color:#CFC9BB;color:var(--ink)}
 .input-row{display:flex;gap:10px}
 .input-row textarea{
-  flex:1;resize:none;height:50px;padding:13px 14px;font:inherit;overflow:hidden;
+  flex:1;min-width:0;resize:none;height:50px;padding:13px 14px;font:inherit;overflow:hidden;
   border:1px solid var(--line);border-radius:10px;background:#FDFCF9;
 }
+.voice-btn{white-space:nowrap;padding:10px 14px}
+.voice-btn.is-recording{
+  background:#FBEDE8;border-color:#E7CFC9;color:var(--danger);font-weight:600;
+}
+.voice-btn.is-recording:hover{background:#F8E2DA}
+.voice-status{font-size:12.5px;line-height:1.4;color:var(--muted)}
+.voice-status[hidden]{display:none}
+.voice-status.is-error{color:var(--danger)}
+.voice-status.is-ok{color:var(--green)}
+.voice-status.is-recording{color:var(--danger)}
 .btn{
   font:inherit;border:1px solid var(--line);background:var(--card);color:var(--ink);
   padding:10px 18px;border-radius:10px;cursor:pointer;
@@ -207,6 +217,7 @@ h1{font-size:23px;margin:0;font-weight:600}
   width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:9px;
   font:inherit;font-size:14px;background:#FDFCF9;color:var(--ink);
 }
+select.form-input{cursor:pointer}
 .form-body{min-height:76px;resize:vertical}
 .form-actions{display:flex;gap:8px}
 .form-error{color:var(--danger);font-size:12.5px}
@@ -258,6 +269,28 @@ h1{font-size:23px;margin:0;font-weight:600}
 .ai-status:empty{display:none}
 .ai-status.is-ok{color:var(--green)}
 .ai-status.is-error{color:var(--danger)}
+
+/* ---------- инструкция ---------- */
+.guide-card{display:grid;gap:14px}
+.guide-card .block-title{margin:0}
+.guide-warning{
+  background:var(--amber-soft);border-left:4px solid var(--amber);
+  border-radius:10px;padding:13px 15px;font-size:14.5px;line-height:1.55;
+  color:var(--ink);
+}
+.guide-steps{margin:0;padding-left:24px;display:grid;gap:10px;font-size:15px;line-height:1.55}
+.guide-steps li{padding-left:4px}
+.guide-inline-link{color:var(--green);font-weight:600}
+.guide-inline-link:hover{text-decoration:underline}
+.guide-card code{
+  font:13.5px Consolas,"Cascadia Mono",monospace;background:#F1EEE7;
+  border-radius:6px;padding:1px 6px;color:var(--ink);
+}
+.guide-actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.guide-link-btn{text-decoration:none;display:inline-block}
+.guide-tips{display:grid;gap:12px;font-size:14.5px;line-height:1.55}
+.guide-tips p{margin:0}
+.guide-tips b{color:var(--ink)}
 
 /* ---------- коллекция питомцев ---------- */
 .pets-grid{

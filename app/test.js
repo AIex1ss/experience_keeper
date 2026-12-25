@@ -1811,6 +1811,14 @@ async function runAiTest({ mainWindow, app, store, secretStore, ai, getPetWindow
 
   const dataFile = store.file();
   const keyFile = secretStore.file();
+  const voice = require('./voice');
+  const EXPECTED_MODELS = [
+    'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+    'openrouter/free',
+    'google/gemma-4-31b-it:free',
+    'google/gemma-4-26b-a4b-it:free',
+    'z-ai/glm-5.3:free'
+  ];
   const filesSnapshot = new Map();
   for (const file of [dataFile, dataFile + '.tmp', dataFile + '.broken', keyFile, keyFile + '.tmp']) {
     filesSnapshot.set(file, fs.existsSync(file) ? fs.readFileSync(file) : null);
@@ -1958,24 +1966,61 @@ async function runAiTest({ mainWindow, app, store, secretStore, ai, getPetWindow
 
     // --- 1. Настройки по умолчанию и основной режим без ключа ---
     const initialUi = await mainJs(`(() => {
+      const select = document.getElementById('ai-model-select');
       return {
         openrouter: document.getElementById('ai-mode-openrouter').checked,
         custom: document.getElementById('ai-mode-custom').checked,
         urlHidden: document.getElementById('ai-url-field').hidden,
         model: document.getElementById('ai-model').value,
+        modelSelect: select ? select.value : null,
+        modelOptions: select ? Array.from(select.options).map((o) => o.value) : [],
+        modelSelectVisible: !document.getElementById('ai-openrouter-model-field').hidden,
+        customModelHidden: document.getElementById('ai-custom-model-field').hidden,
         keyType: document.getElementById('ai-key').type,
         keyValue: document.getElementById('ai-key').value,
-        clearDisabled: document.getElementById('ai-clear-key').disabled
+        clearDisabled: document.getElementById('ai-clear-key').disabled,
+        voiceButton: (document.getElementById('chat-voice') || {}).textContent || '',
+        voiceStatusHidden: document.getElementById('voice-status').hidden,
+        voiceBridge: typeof window.keeper.transcribeVoice === 'function',
+        voiceApi: typeof window.KeeperVoice === 'object' && !!window.KeeperVoice
       };
     })()`);
     check('по умолчанию выбран основной режим OpenRouter',
-      initialUi.openrouter && !initialUi.custom && initialUi.urlHidden,
+      initialUi.openrouter && !initialUi.custom && initialUi.urlHidden &&
+      initialUi.modelSelectVisible && initialUi.customModelHidden,
       JSON.stringify(initialUi));
-    check('по умолчанию подставлена бесплатная модель',
-      initialUi.model === ai.DEFAULT_MODEL, initialUi.model);
+    check('по умолчанию подставлена бесплатная модель Nemotron',
+      initialUi.modelSelect === ai.DEFAULT_MODEL &&
+      initialUi.model === ai.DEFAULT_MODEL &&
+      ai.DEFAULT_MODEL === EXPECTED_MODELS[0],
+      initialUi.modelSelect + ' / ' + ai.DEFAULT_MODEL);
+    check('в списке ровно пять подтверждённых бесплатных моделей',
+      JSON.stringify(initialUi.modelOptions) === JSON.stringify(EXPECTED_MODELS),
+      JSON.stringify(initialUi.modelOptions));
     check('поле ключа скрыто точками и пустое',
       initialUi.keyType === 'password' && initialUi.keyValue === '');
     check('без ключа кнопка очистки недоступна', initialUi.clearDisabled);
+    check('кнопка голоса и мост распознавания готовы, статус скрыт',
+      initialUi.voiceButton.indexOf('Голос') !== -1 &&
+      initialUi.voiceStatusHidden && initialUi.voiceBridge && initialUi.voiceApi,
+      JSON.stringify({ button: initialUi.voiceButton, bridge: initialUi.voiceBridge,
+        api: initialUi.voiceApi, hidden: initialUi.voiceStatusHidden }));
+    const legacyModelUi = await mainJs(`(() => {
+      const select = document.getElementById('ai-model-select');
+      const values = () => Array.from(select.options).map((o) => o.value);
+      setAiModelSelect('old/vendor-legacy-model:free');
+      const withSaved = values();
+      setAiModelSelect(${JSON.stringify(ai.DEFAULT_MODEL)});
+      const afterStandard = values();
+      return { withSaved: withSaved, afterStandard: afterStandard, selected: select.value };
+    })()`);
+    check('пункт старой сохранённой модели убирается после выбора стандартной',
+      legacyModelUi.withSaved.length === 6 &&
+      legacyModelUi.withSaved.indexOf('old/vendor-legacy-model:free') !== -1 &&
+      legacyModelUi.afterStandard.length === 5 &&
+      legacyModelUi.afterStandard.indexOf('old/vendor-legacy-model:free') === -1 &&
+      legacyModelUi.selected === ai.DEFAULT_MODEL,
+      JSON.stringify(legacyModelUi));
 
     // Тёмная тема Windows не должна делать вводимый текст белым на светлом фоне.
     const prevTheme = nativeTheme.themeSource;
@@ -2000,7 +2045,11 @@ async function runAiTest({ mainWindow, app, store, secretStore, ai, getPetWindow
             search: probe('search'),
             model: probe('ai-model'),
             key: probe('ai-key')
-          }
+          },
+          modelSelect: (() => {
+            const cs = getComputedStyle(document.getElementById('ai-model-select'));
+            return { color: cs.color, background: cs.backgroundColor };
+          })()
         };
       })()`);
     } finally {
@@ -2012,8 +2061,160 @@ async function runAiTest({ mainWindow, app, store, secretStore, ai, getPetWindow
       Object.values(darkFields.fields).every((s) =>
         s.color === 'rgb(30, 36, 31)' &&
         s.background === 'rgb(253, 252, 249)' &&
-        s.placeholder === 'rgb(107, 116, 105)'),
+        s.placeholder === 'rgb(107, 116, 105)') &&
+      darkFields.modelSelect.color === 'rgb(30, 36, 31)' &&
+      darkFields.modelSelect.background === 'rgb(253, 252, 249)',
       JSON.stringify(darkFields));
+
+    // --- вкладка «Инструкция» ---
+    const guide = await mainJs(`(() => {
+      const nav = document.querySelector('.nav-item[data-screen="guide"]');
+      if (nav) nav.click();
+      const screen = document.getElementById('screen-guide');
+      const text = screen ? screen.textContent : '';
+      return {
+        activeNav: !!nav && nav.classList.contains('active'),
+        activeScreen: !!screen && screen.classList.contains('active'),
+        steps: screen ? screen.querySelectorAll('.guide-steps li').length : 0,
+        text: text,
+        links: screen ? Array.from(screen.querySelectorAll('a')).map((a) => ({
+          href: a.getAttribute('href'),
+          target: a.getAttribute('target'),
+          rel: a.getAttribute('rel')
+        })) : []
+      };
+    })()`);
+    check('вкладка «Инструкция» открывается и даёт пошаговый план',
+      guide.activeNav && guide.activeScreen && guide.steps >= 5 &&
+      guide.text.indexOf('VPN') !== -1 && guide.text.indexOf('403') !== -1 &&
+      guide.text.indexOf('sk-or-') !== -1 &&
+      guide.text.indexOf('Проверить связь') !== -1,
+      JSON.stringify({ steps: guide.steps, active: guide.activeScreen }));
+    check('в инструкции есть только разрешённая ссылка на ключи OpenRouter',
+      guide.links.length >= 1 && guide.links.every((link) =>
+        link.href === 'https://openrouter.ai/keys' &&
+        link.target === '_blank' && String(link.rel).indexOf('noopener') !== -1),
+      JSON.stringify(guide.links));
+    await wait(200);
+    const guideShotPath = path.join(os.tmpdir(), 'keeper_guide.png');
+    const guideShot = await mainWindow.webContents.capturePage();
+    fs.writeFileSync(guideShotPath, guideShot.toPNG());
+    await mainJs(`document.getElementById('guide-open-settings').click()`);
+    const guideToSettings = await mainJs(`({
+      nav: document.querySelector('.nav-item[data-screen="settings"]').classList.contains('active'),
+      screen: document.getElementById('screen-settings').classList.contains('active')
+    })`);
+    check('кнопка инструкции ведёт в настройки нейросети',
+      guideToSettings.nav && guideToSettings.screen, JSON.stringify(guideToSettings));
+    await mainJs(`document.querySelector('[data-screen="chat"]').click()`);
+
+    // --- голосовой ввод: проверка без загрузки модели ---
+    const pcmBase64 = (samples) => {
+      const bytes = Buffer.alloc(samples.length * 2);
+      for (let i = 0; i < samples.length; i += 1) {
+        const value = Math.max(-1, Math.min(1, samples[i]));
+        bytes.writeInt16LE(Math.round(value < 0 ? value * 32768 : value * 32767), i * 2);
+      }
+      return bytes.toString('base64');
+    };
+    const sine = (seconds, rate, amplitude) => {
+      const count = Math.round(seconds * rate);
+      const samples = new Float32Array(count);
+      for (let i = 0; i < count; i += 1) {
+        samples[i] = Math.sin(2 * Math.PI * 220 * i / rate) * amplitude;
+      }
+      return samples;
+    };
+
+    const voiceEmpty = await mainJs(`window.keeper.transcribeVoice('', 16000)`);
+    check('голосовой канал объясняет пустую запись',
+      voiceEmpty && voiceEmpty.ok === false &&
+      voiceEmpty.error.indexOf('пустая') !== -1, JSON.stringify(voiceEmpty));
+    const voiceBadRate = await mainJs(`window.keeper.transcribeVoice('AAA=', 123)`);
+    check('голосовой канал отклоняет неподдерживаемую частоту',
+      voiceBadRate && voiceBadRate.ok === false &&
+      voiceBadRate.error.indexOf('частот') !== -1, JSON.stringify(voiceBadRate));
+    const voiceShort = await voice.transcribePcm16Base64(
+      pcmBase64(sine(0.1, 16000, 0.2)), { sampleRate: 16000 });
+    check('слишком короткая запись отклоняется до распознавания',
+      voiceShort && voiceShort.ok === false &&
+      voiceShort.error.indexOf('Слишком короткая') !== -1, JSON.stringify(voiceShort));
+    const voiceQuiet = await voice.transcribePcm16Base64(
+      pcmBase64(new Float32Array(16000)), { sampleRate: 16000 });
+    check('тишина отклоняется, чтобы модель не выдумывала текст',
+      voiceQuiet && voiceQuiet.ok === false &&
+      voiceQuiet.error.indexOf('Слишком тихо') !== -1, JSON.stringify(voiceQuiet));
+    check('повреждённая строка записи отклоняется',
+      voice.decodeBase64Pcm16('%%%').ok === false &&
+      voice.decodeBase64Pcm16('AAA=').ok === true);
+    const resampled = voice.resampleLinear(new Float32Array([0, 1, 0, -1]), 8000, 16000);
+    check('передискретизация 8 кГц → 16 кГц даёт верные отсчёты',
+      resampled.length === 8 && Math.abs(resampled[1] - 0.5) < 1e-6 &&
+      Math.abs(resampled[2] - 1) < 1e-6 && Math.abs(resampled[6] + 1) < 1e-6,
+      Array.from(resampled).join(','));
+    let injectedLength = 0;
+    const injected = await voice.transcribeSamples(sine(1, 8000, 0.2), {
+      sampleRate: 8000,
+      transcriber: async (audio) => {
+        injectedLength = audio.length;
+        return { text: '  Привет,\n это   проверка.  ' };
+      }
+    });
+    check('в распознавание уходит 16 кГц, текст нормализуется',
+      injected.ok && injected.text === 'Привет, это проверка.' && injectedLength === 16000,
+      JSON.stringify({ result: injected, length: injectedLength }));
+
+    const voiceUi = await mainJs(`(() => {
+      const samples = new Float32Array(1600);
+      for (let i = 0; i < samples.length; i += 1) samples[i] = Math.sin(i / 9) * 0.5;
+      const b64 = KeeperVoice.encodePcm16Base64(samples);
+      const res = KeeperVoice.resampleLinear(new Float32Array([0, 1, 0, -1]), 8000, 16000);
+      return {
+        target: KeeperVoice.TARGET_RATE,
+        maxSeconds: KeeperVoice.MAX_SECONDS,
+        b64: b64,
+        b64Length: b64.length,
+        res: Array.from(res),
+        button: document.getElementById('chat-voice').textContent
+      };
+    })()`);
+    const decodedUi = voice.decodeBase64Pcm16(voiceUi.b64);
+    const uiPeak = decodedUi.ok ? voice.audioPeak(decodedUi.samples) : 0;
+    check('окно кодирует звук в PCM16 16 кГц, понятный главному процессу',
+      voiceUi.target === 16000 && voiceUi.maxSeconds === 60 &&
+      voiceUi.b64Length === 4268 && decodedUi.ok &&
+      decodedUi.samples.length === 1600 && Math.abs(uiPeak - 0.5) < 0.02 &&
+      voiceUi.res.length === 8 && Math.abs(voiceUi.res[1] - 0.5) < 1e-6 &&
+      Math.abs(voiceUi.res[2] - 1) < 1e-6 && Math.abs(voiceUi.res[6] + 1) < 1e-6,
+      JSON.stringify({ target: voiceUi.target, len: voiceUi.b64Length,
+        samples: decodedUi.ok ? decodedUi.samples.length : 0, peak: uiPeak,
+        res: voiceUi.res }));
+
+    await mainJs(`(() => {
+      clearTimeout(voiceTimer);
+      voiceTimer = null;
+      voiceRecorder = {
+        stop: () => ({ pcm16Base64: 'AAA=', sampleRate: 16000, durationMs: 100 })
+      };
+      updateVoiceButton();
+      return true;
+    })()`);
+    const voiceShortUi = await mainJs(`(async () => {
+      await stopVoiceRecording();
+      return {
+        status: document.getElementById('voice-status').textContent,
+        hidden: document.getElementById('voice-status').hidden,
+        error: document.getElementById('voice-status').classList.contains('is-error'),
+        button: document.getElementById('chat-voice').textContent,
+        disabled: document.getElementById('chat-voice').disabled
+      };
+    })()`);
+    check('слишком короткая запись в окне не уходит в распознавание',
+      !voiceShortUi.hidden && voiceShortUi.error &&
+      voiceShortUi.status.indexOf('Слишком короткая') !== -1 &&
+      voiceShortUi.button.indexOf('Голос') !== -1 && !voiceShortUi.disabled,
+      JSON.stringify(voiceShortUi));
+    await mainJs(`(() => { setVoiceStatus('', ''); return true; })()`);
 
     const status0 = await mainJs(`window.keeper.aiStatus()`);
     check('шифрование Windows доступно', status0 && status0.encryptionAvailable === true,
@@ -2070,6 +2271,15 @@ async function runAiTest({ mainWindow, app, store, secretStore, ai, getPetWindow
         fs.existsSync(keyFile));
     }, 5000);
     check('свои настройки и ключ сохранены', savedConfig);
+    const customUi = await mainJs(`({
+      urlVisible: !document.getElementById('ai-url-field').hidden,
+      customModelVisible: !document.getElementById('ai-custom-model-field').hidden,
+      listHidden: document.getElementById('ai-openrouter-model-field').hidden,
+      customModel: document.getElementById('ai-model').value
+    })`);
+    check('в своём режиме ручное поле модели видно, список скрыт',
+      customUi.urlVisible && customUi.customModelVisible && customUi.listHidden &&
+      customUi.customModel === TEST_MODEL, JSON.stringify(customUi));
     const saved = store.load();
     check('адрес API нормализован без хвостового слэша',
       saved.ai.baseUrl === baseUrl, saved.ai.baseUrl);
@@ -2214,6 +2424,10 @@ async function runAiTest({ mainWindow, app, store, secretStore, ai, getPetWindow
       return ready === true;
     }, 8000);
     check('окно питомца готово', petReady);
+    const petVoice = await petJs(`window.keeper.transcribeVoice('', 16000)`);
+    check('голосовой канал закрыт для окна питомца',
+      petVoice && petVoice.ok === false &&
+      petVoice.error.indexOf('основном окне') !== -1, JSON.stringify(petVoice));
     await petJs(`document.getElementById('pet').click()`);
     check('пузырь питомца открылся',
       await waitFor(() => petJs(`!document.getElementById('bubble').hidden`), 3000));
@@ -2414,11 +2628,23 @@ async function runAiTest({ mainWindow, app, store, secretStore, ai, getPetWindow
         return last && last.from === 'pet' && last.text === replyText;
       }, 7000) && requests.length === 1 && requests[0].authorization === '');
 
-    // --- 8. Возврат в основной режим ---
+    // --- 8. Возврат в основной режим и выбор модели из списка ---
     await mainJs(`document.querySelector('[data-screen="settings"]').click()`);
     await mainJs(`(() => {
       document.getElementById('ai-mode-openrouter').click();
-      document.getElementById('ai-model').value = ${JSON.stringify(ai.DEFAULT_MODEL)};
+      document.getElementById('ai-model-select').value = 'openrouter/free';
+      document.getElementById('ai-save').click();
+      return true;
+    })()`);
+    check('выбор другой модели из списка сохраняется',
+      await waitFor(async () => {
+        const d = store.load();
+        const disabled = await mainJs(`document.getElementById('ai-save').disabled`);
+        return !!(d && d.ai && d.ai.mode === 'openrouter' &&
+          d.ai.model === 'openrouter/free') && disabled === false;
+      }, 5000));
+    await mainJs(`(() => {
+      document.getElementById('ai-model-select').value = ${JSON.stringify(ai.DEFAULT_MODEL)};
       document.getElementById('ai-save').click();
       return true;
     })()`);
@@ -2432,10 +2658,15 @@ async function runAiTest({ mainWindow, app, store, secretStore, ai, getPetWindow
     const finalUi = await mainJs(`({
       urlHidden: document.getElementById('ai-url-field').hidden,
       openrouter: document.getElementById('ai-mode-openrouter').checked,
-      saveDisabled: document.getElementById('ai-save').disabled
+      saveDisabled: document.getElementById('ai-save').disabled,
+      listVisible: !document.getElementById('ai-openrouter-model-field').hidden,
+      customModelHidden: document.getElementById('ai-custom-model-field').hidden,
+      model: document.getElementById('ai-model-select').value
     })`);
-    check('в основном режиме поле адреса скрыто',
-      finalUi.urlHidden && finalUi.openrouter && !finalUi.saveDisabled,
+    check('в основном режиме поле адреса скрыто, список моделей виден',
+      finalUi.urlHidden && finalUi.openrouter && !finalUi.saveDisabled &&
+      finalUi.listVisible && finalUi.customModelHidden &&
+      finalUi.model === ai.DEFAULT_MODEL,
       JSON.stringify(finalUi));
 
     // --- 9. Понятные ошибки 403 и 429 ---
@@ -2480,6 +2711,7 @@ async function runAiTest({ mainWindow, app, store, secretStore, ai, getPetWindow
     console.log('AITEST: ' + JSON.stringify({
       settingsShot: settingsShotPath,
       bubbleShot: bubbleShotPath,
+      guideShot: guideShotPath,
       checks: checks,
       failed: checks.filter((c) => !c.ok).map((c) => c.name)
     }));

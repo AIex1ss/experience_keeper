@@ -35,6 +35,11 @@ contextBridge.exposeInMainWorld('keeper', {
   aiTest: (config, key) => ipcRenderer.invoke('ai:test', { config: config, key: key }),
   onAiState: (callback) => ipcRenderer.on('ai:state', (_event, state) => callback(state)),
 
+  // Голосовой ввод: окно шлёт PCM 16 кГц в base64, главный процесс
+  // распознаёт речь локально и возвращает { ok, text } или { ok:false, error }.
+  transcribeVoice: (pcm16Base64, sampleRate) =>
+    ipcRenderer.invoke('voice:transcribe', { pcm16Base64: pcm16Base64, sampleRate: sampleRate }),
+
   // Питомец на столе: мышь над ним, курсор над питомцем/пузырём (нужно ли
   // принимать мышь этому окну), пузырь открыт, «открыть полностью».
   petPointer: (inside) => ipcRenderer.send('pet:pointer', inside),

@@ -23,6 +23,7 @@
     <button class="nav-item" data-screen="capsule"><span class="nav-icon">⬒</span>Капсула</button>
     <button class="nav-item" data-screen="pets"><span class="nav-icon">❋</span>Питомцы</button>
     <button class="nav-item" data-screen="settings"><span class="nav-icon">⚙</span>Настройки</button>
+    <button class="nav-item" data-screen="guide"><span class="nav-icon">?</span>Инструкция</button>
   </nav>
 
   <div class="sidebar-foot">
@@ -86,8 +87,12 @@
         <div class="chips" id="chips"></div>
         <div class="input-row">
           <textarea id="chat-input" placeholder="Напишите ответ…"></textarea>
+          <button class="btn voice-btn" id="chat-voice" type="button"
+                  title="Голосовой ввод: записать речь и распознать её в текст"
+                  aria-label="Голосовой ввод">🎤 Голос</button>
           <button class="btn btn-primary" id="chat-send">Отправить</button>
         </div>
+        <div class="voice-status" id="voice-status" role="status" aria-live="polite" hidden></div>
       </div>
     </div>
   </section>
@@ -171,10 +176,25 @@
           </label>
         </div>
 
-        <div class="ai-field">
+        <div class="ai-field" id="ai-openrouter-model-field">
+          <label class="ai-label" for="ai-model-select">Модель</label>
+          <select class="form-input" id="ai-model-select">
+            <option value="nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free">NVIDIA Nemotron 3 Nano Omni — бесплатно</option>
+            <option value="openrouter/free">OpenRouter Free Router — автоподбор бесплатной</option>
+            <option value="google/gemma-4-31b-it:free">Google Gemma 4 31B — бесплатно</option>
+            <option value="google/gemma-4-26b-a4b-it:free">Google Gemma 4 26B A4B — бесплатно</option>
+            <option value="z-ai/glm-5.3:free">Z.ai GLM 5.3 — бесплатно</option>
+          </select>
+          <div class="ai-hint">
+            Пять бесплатных моделей OpenRouter. Если выбранная перегружена (429)
+            или недоступна из вашей сети (403), выберите другую или попробуйте позже.
+          </div>
+        </div>
+
+        <div class="ai-field" id="ai-custom-model-field" hidden>
           <label class="ai-label" for="ai-model">Модель</label>
           <input class="form-input" id="ai-model" type="text" spellcheck="false"
-                 autocomplete="off" placeholder="google/gemma-4-31b-it:free">
+                 autocomplete="off" placeholder="например, llama-3.3-70b-versatile">
         </div>
 
         <div class="ai-field" id="ai-url-field" hidden>
@@ -219,11 +239,50 @@
     </div>
   </section>
 
+  <!-- ============ ИНСТРУКЦИЯ ============ -->
+  <section class="screen" id="screen-guide">
+    <div class="screen-head">
+      <h1>Инструкция</h1>
+      <span class="hint">ключ и VPN</span>
+    </div>
+
+    <div class="card guide-card">
+      <div class="block-title">Токен (ключ) OpenRouter шаг за шагом</div>
+      <div class="guide-warning">
+        <b>Сначала включите VPN.</b> Из России OpenRouter может не открываться без VPN:
+        вместо ответа приходит ошибка 403 «Access denied by security policy».
+        Включайте VPN до открытия сайта и оставляйте его включённым, пока пользуетесь
+        нейросетью в приложении. Учитывайте также условия самого сервиса OpenRouter.
+      </div>
+      <ol class="guide-steps">
+        <li><b>Включите VPN</b> и убедитесь, что сайт OpenRouter открывается.</li>
+        <li><b>Откройте <a class="guide-inline-link" href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a></b> и войдите в аккаунт или зарегистрируйтесь.</li>
+        <li>Нажмите <b>Create Key</b> (ключу можно дать любое имя, например «Хранитель»). Скопируйте ключ, который начинается с <code>sk-or-</code>: целиком он показывается только один раз.</li>
+        <li>Вернитесь в приложение: <b>Настройки → Нейросеть → поле «Ключ API»</b>. Вставьте ключ, нажмите <b>Сохранить</b>, затем <b>Проверить связь</b>.</li>
+        <li>Готово. Ключ хранится только на этом компьютере в зашифрованном виде Windows, не попадает в историю, капсулу и логи. Никому его не пересылайте и не вставляйте в чат.</li>
+      </ol>
+      <div class="guide-actions">
+        <a class="btn btn-primary btn-small guide-link-btn" href="https://openrouter.ai/keys" target="_blank" rel="noopener">Открыть OpenRouter ↗</a>
+        <button class="btn btn-small" id="guide-open-settings" type="button">Перейти в настройки</button>
+      </div>
+    </div>
+
+    <div class="card guide-card">
+      <div class="block-title">Если что-то не отвечает</div>
+      <div class="guide-tips">
+        <p><b>403 «Access denied by security policy»</b> — ограничение доступа из вашей сети или региона, а не ошибка ключа. Включите или смените VPN.</p>
+        <p><b>401</b> — ключ не подошёл: проверьте, что скопирован весь ключ, и сохраните его заново. <b>429</b> — бесплатная модель перегружена: попробуйте позже или выберите другую из пяти в списке.</p>
+        <p><b>Голосовой ввод.</b> В «Разговоре» нажмите <b>«Голос»</b>, скажите фразу и нажмите <b>«Остановить»</b>. Речь распознаётся на этом компьютере (Whisper; при первом запуске один раз скачивается модель около 76 МБ, нужен интернет) и текст появляется в поле сообщения — его можно проверить и отправить любой выбранной модели. Звук записи в нейросеть не отправляется: уходит только текст после нажатия «Отправить».</p>
+      </div>
+    </div>
+  </section>
+
 </main>
 
 <script src="data.js"></script>
 <script src="memory.js"></script>
 <script src="progress.js"></script>
+<script src="voice.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

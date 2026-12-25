@@ -366,6 +366,161 @@ function wireChat() {
   });
 }
 
+/* ================= голосовой ввод ================= */
+
+// Запись идёт в окне (renderer/voice.js), распознавание — в главном процессе
+// (Whisper, voice.js). Распознанный текст вставляется в поле сообщения, а не
+// отправляется сам: человек может проверить его и исправить.
+let voiceRecorder = null;
+let voiceStarting = false;
+let voiceTranscribing = false;
+let voiceTimer = null;
+
+function setVoiceStatus(text, kind) {
+  const node = document.getElementById('voice-status');
+  if (!node) return;
+  node.textContent = text || '';
+  node.hidden = !text;
+  node.classList.toggle('is-error', kind === 'is-error');
+  node.classList.toggle('is-ok', kind === 'is-ok');
+  node.classList.toggle('is-recording', kind === 'is-recording');
+}
+
+function updateVoiceButton() {
+  const button = document.getElementById('chat-voice');
+  if (!button) return;
+  button.disabled = voiceStarting || voiceTranscribing;
+  button.classList.toggle('is-recording', !!voiceRecorder);
+  button.setAttribute('aria-pressed', voiceRecorder ? 'true' : 'false');
+  if (voiceStarting) button.textContent = 'Включаю…';
+  else if (voiceTranscribing) button.textContent = 'Распознаю…';
+  else if (voiceRecorder) button.textContent = 'Остановить';
+  else button.textContent = '🎤 Голос';
+}
+
+function voiceErrorMessage(err) {
+  const name = err && err.name;
+  if (name === 'NotAllowedError' || name === 'SecurityError') {
+    return 'Нет доступа к микрофону — разрешите его в настройках Windows и проверьте, что микрофон подключён.';
+  }
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+    return 'Микрофон не найден — подключите его и попробуйте ещё раз.';
+  }
+  if (name === 'NotReadableError' || name === 'TrackStartError') {
+    return 'Микрофон занят другим приложением — закройте его и попробуйте ещё раз.';
+  }
+  return 'Не удалось включить микрофон. Проверьте подключение и разрешение Windows.';
+}
+
+async function startVoiceRecording() {
+  if (voiceRecorder || voiceStarting || voiceTranscribing) return;
+  if (!window.keeper || typeof window.keeper.transcribeVoice !== 'function' ||
+      typeof window.KeeperVoice === 'undefined') {
+    setVoiceStatus('Голосовой ввод работает только в приложении.', 'is-error');
+    return;
+  }
+
+  voiceStarting = true;
+  updateVoiceButton();
+  setVoiceStatus('Включаю микрофон…', '');
+  try {
+    const recorder = await window.KeeperVoice.startCapture();
+    voiceStarting = false;
+    voiceRecorder = recorder;
+    updateVoiceButton();
+    setVoiceStatus('Идёт запись. Говорите и нажмите «Остановить».', 'is-recording');
+    clearTimeout(voiceTimer);
+    voiceTimer = setTimeout(() => {
+      voiceTimer = null;
+      if (voiceRecorder) stopVoiceRecording();
+    }, window.KeeperVoice.MAX_SECONDS * 1000);
+  } catch (err) {
+    voiceStarting = false;
+    updateVoiceButton();
+    setVoiceStatus(voiceErrorMessage(err), 'is-error');
+  }
+}
+
+async function stopVoiceRecording() {
+  if (!voiceRecorder || voiceTranscribing) return;
+  clearTimeout(voiceTimer);
+  voiceTimer = null;
+
+  const recorder = voiceRecorder;
+  voiceRecorder = null;
+  let recorded = null;
+  try {
+    recorded = recorder.stop();
+  } catch (err) {
+    recorded = null;
+  }
+
+  if (!recorded || !recorded.pcm16Base64 || recorded.durationMs < 250) {
+    updateVoiceButton();
+    setVoiceStatus('Слишком короткая запись — скажите хотя бы пару слов и нажмите «Остановить».', 'is-error');
+    return;
+  }
+
+  voiceTranscribing = true;
+  updateVoiceButton();
+  setVoiceStatus('Распознаю речь… При первом запуске скачивается модель (~76 МБ), это может занять до минуты.', '');
+
+  try {
+    const result = await window.keeper.transcribeVoice(recorded.pcm16Base64, recorded.sampleRate);
+    if (!result || !result.ok) {
+      setVoiceStatus(result && result.error ? result.error : 'Не удалось распознать речь. Попробуйте ещё раз.', 'is-error');
+      return;
+    }
+    const text = typeof result.text === 'string' ? result.text.trim() : '';
+    if (!text) {
+      setVoiceStatus('Речь не распознана — попробуйте ещё раз.', 'is-error');
+      return;
+    }
+
+    const input = document.getElementById('chat-input');
+    if (input) {
+      const before = input.value.trim();
+      input.value = before ? before + ' ' + text : text;
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
+    }
+    setVoiceStatus('Готово: текст вставлен в поле. Проверьте его и нажмите «Отправить».', 'is-ok');
+  } catch (err) {
+    console.error('VOICE FAILED', err);
+    setVoiceStatus('Не удалось распознать речь. Попробуйте ещё раз.', 'is-error');
+  } finally {
+    voiceTranscribing = false;
+    updateVoiceButton();
+  }
+}
+
+function wireVoice() {
+  const button = document.getElementById('chat-voice');
+  if (!button) return;
+  if (!window.keeper || typeof window.keeper.transcribeVoice !== 'function' ||
+      typeof window.KeeperVoice === 'undefined') {
+    button.disabled = true;
+    button.title = 'Голосовой ввод работает только в приложении.';
+    updateVoiceButton();
+    return;
+  }
+
+  button.addEventListener('click', () => {
+    if (voiceRecorder) stopVoiceRecording();
+    else startVoiceRecording();
+  });
+  updateVoiceButton();
+
+  window.addEventListener('beforeunload', () => {
+    clearTimeout(voiceTimer);
+    voiceTimer = null;
+    if (voiceRecorder) {
+      try { voiceRecorder.cancel(); } catch (err) { /* окно уже закрывается */ }
+      voiceRecorder = null;
+    }
+  });
+}
+
 /* ================= знания ================= */
 
 const SECTIONS = ['Все', 'Память', 'Знания', 'Опыт', 'Навык', 'Ошибка'];
@@ -823,12 +978,16 @@ let aiKeyState = { encryptionAvailable: true, hasKey: false, keyError: '' };
 let aiBusy = false;
 let clearKeyArmed = false;
 let clearKeyTimer = null;
+let aiModeLast = null;
 
 function aiFormElements() {
   return {
     openrouter: document.getElementById('ai-mode-openrouter'),
     custom: document.getElementById('ai-mode-custom'),
     model: document.getElementById('ai-model'),
+    modelSelect: document.getElementById('ai-model-select'),
+    openrouterModelField: document.getElementById('ai-openrouter-model-field'),
+    customModelField: document.getElementById('ai-custom-model-field'),
     baseUrl: document.getElementById('ai-base-url'),
     urlField: document.getElementById('ai-url-field'),
     key: document.getElementById('ai-key'),
@@ -884,17 +1043,58 @@ function updateAiKeyUi() {
   f.keyHint.textContent = hint;
 }
 
+// В списке ровно пять бесплатных моделей. Если в старом файле сохранена
+// другая модель, показываем её отдельным пунктом, чтобы не подменить молча.
+function setAiModelSelect(value) {
+  const f = aiFormElements();
+  if (!f.modelSelect) return;
+  for (const option of Array.from(f.modelSelect.querySelectorAll('option[data-saved]'))) {
+    option.remove();
+  }
+  const model = typeof value === 'string' ? value.trim() : '';
+  if (!model) {
+    if (f.modelSelect.options.length) f.modelSelect.selectedIndex = 0;
+    return;
+  }
+  const exists = Array.from(f.modelSelect.options).some((option) => option.value === model);
+  if (!exists) {
+    const option = document.createElement('option');
+    option.value = model;
+    option.textContent = 'Сохранённая модель — ' + model;
+    option.dataset.saved = 'true';
+    f.modelSelect.append(option);
+  }
+  f.modelSelect.value = model;
+}
+
 function updateAiModeUi() {
   const f = aiFormElements();
   if (!f.custom) return;
   const custom = f.custom.checked;
+  const modeNow = custom ? 'custom' : 'openrouter';
+
+  // При переключении режима переносим выбранную модель, чтобы поле не было пустым.
+  if (aiModeLast && aiModeLast !== modeNow) {
+    if (modeNow === 'custom' && f.modelSelect && f.modelSelect.value) {
+      f.model.value = f.modelSelect.value;
+    } else if (modeNow === 'openrouter' && f.modelSelect) {
+      const typed = f.model.value.trim();
+      if (typed && Array.from(f.modelSelect.options).some((option) => option.value === typed)) {
+        f.modelSelect.value = typed;
+      }
+    }
+  }
+  aiModeLast = modeNow;
+
   f.urlField.hidden = !custom;
+  if (f.openrouterModelField) f.openrouterModelField.hidden = custom;
+  if (f.customModelField) f.customModelField.hidden = !custom;
   f.model.placeholder = custom
     ? 'например, llama-3.3-70b-versatile'
-    : 'google/gemma-4-31b-it:free';
+    : DEFAULT_DATA.ai.model;
   f.modeHint.textContent = custom
     ? 'Своя: подойдёт любой сервис с OpenAI-совместимым API (OpenRouter, Groq, DeepSeek, локальная Ollama). Адрес и модель обязательны, ключ — если его требует сервис.'
-    : 'Основной: OpenRouter и бесплатная модель. Ключ создаётся на openrouter.ai → API Keys; без ключа питомец не сможет отвечать. Ошибка 403 обычно значит ограничение доступа из вашей сети или региона, а 429 — что бесплатная модель перегружена: попробуйте позже или укажите другую бесплатную модель.';
+    : 'Основной: OpenRouter и одна из пяти бесплатных моделей из списка. Ключ создаётся на openrouter.ai → API Keys; пошагово — во вкладке «Инструкция». Без ключа питомец не сможет отвечать. Ошибка 403 обычно значит ограничение доступа из вашей сети или региона (нужен VPN), а 429 — что бесплатная модель перегружена: попробуйте позже или выберите другую.';
   updateAiKeyUi();
 }
 
@@ -903,10 +1103,22 @@ function fillAiForm() {
   if (!f.model) return;
   const config = DATA.ai || DEFAULT_DATA.ai;
   const mode = config.mode === 'custom' ? 'custom' : 'openrouter';
+  const model = typeof config.model === 'string' ? config.model : DEFAULT_DATA.ai.model;
   f.openrouter.checked = mode === 'openrouter';
   f.custom.checked = mode === 'custom';
-  f.model.value = typeof config.model === 'string' ? config.model : DEFAULT_DATA.ai.model;
+  f.model.value = model;
+  if (mode === 'openrouter') {
+    setAiModelSelect(model);
+  } else {
+    // В своём режиме список скрыт: оставляем в нём только пять стандартных
+    // моделей, а сохранённую свою показываем в текстовом поле.
+    setAiModelSelect('');
+    if (f.modelSelect && Array.from(f.modelSelect.options).some((option) => option.value === model)) {
+      f.modelSelect.value = model;
+    }
+  }
   f.baseUrl.value = typeof config.baseUrl === 'string' ? config.baseUrl : '';
+  aiModeLast = mode;
   updateAiModeUi();
 }
 
@@ -947,8 +1159,13 @@ async function refreshAiStatus() {
 function collectAiConfig() {
   const f = aiFormElements();
   const mode = f.custom.checked ? 'custom' : 'openrouter';
-  const model = f.model.value.trim();
-  if (!model) return { ok: false, error: 'Укажите название модели.' };
+  const model = (mode === 'custom' ? f.model.value : (f.modelSelect ? f.modelSelect.value : '')).trim();
+  if (!model) {
+    return {
+      ok: false,
+      error: mode === 'custom' ? 'Укажите название модели.' : 'Выберите модель из списка.'
+    };
+  }
   if (model.length > 200 || /[\r\n]/.test(model)) {
     return { ok: false, error: 'Название модели слишком длинное или содержит перевод строки.' };
   }
@@ -1006,6 +1223,11 @@ async function saveAiSettings() {
 
     DATA.ai = checked.config;
     f.baseUrl.value = checked.config.baseUrl;
+    if (checked.config.mode === 'openrouter') {
+      // После сохранения стандартной модели убираем из списка временный пункт
+      // старой сохранённой модели, если он был добавлен при открытии формы.
+      setAiModelSelect(checked.config.model);
+    }
     clearTimeout(saveTimer);
     saveTimer = null;
     const saved = await window.keeper.save(DATA);
@@ -1123,6 +1345,17 @@ function wireAiSettings() {
   f.test.addEventListener('click', testAiConnection);
   f.clear.addEventListener('click', clearAiKey);
   refreshAiStatus();
+}
+
+/* ================= инструкция ================= */
+
+function wireGuide() {
+  const button = document.getElementById('guide-open-settings');
+  if (!button) return;
+  button.addEventListener('click', () => {
+    const item = document.querySelector('.nav-item[data-screen="settings"]');
+    if (item) item.click();
+  });
 }
 
 /* ================= запуск ================= */
@@ -1249,9 +1482,11 @@ async function boot() {
 
   wireNav();
   wireChat();
+  wireVoice();
   wireKnowledge();
   wireCapsule();
   wireAiSettings();
+  wireGuide();
   renderAll();
 }
 
