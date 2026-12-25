@@ -1,3 +1,7 @@
+:root {
+  color-scheme: light;
+}
+
 html, body {
   margin: 0;
   height: 100%;
@@ -264,6 +268,11 @@ html, body {
   font-size: 12.5px;
   background: #fff;
   color: #20302A;
+}
+
+.bubble-input::placeholder {
+  color: #7B8881;
+  opacity: 1;
 }
 
 .bubble-input:focus {

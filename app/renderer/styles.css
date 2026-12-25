@@ -1,4 +1,5 @@
 :root{
+  color-scheme:light;
   --paper:#F4F1EA;
   --card:#FFFFFF;
   --ink:#1E241F;
@@ -12,6 +13,10 @@
   --radius:14px;
 }
 *{box-sizing:border-box}
+/* Светлая тема зафиксирована: в тёмной Windows поля ввода иначе получают
+   белый системный текст на нашем светлом фоне и он пропадает. */
+input,textarea{color:var(--ink)}
+input::placeholder,textarea::placeholder{color:var(--muted);opacity:1}
 html,body{height:100%}
 body{
   margin:0;background:var(--paper);color:var(--ink);

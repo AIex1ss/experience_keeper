@@ -98,21 +98,43 @@ function extractContent(json) {
 function extractErrorDetail(json, raw) {
   let detail = '';
   if (json && json.error) {
-    if (typeof json.error === 'string') detail = json.error;
-    else if (typeof json.error.message === 'string') detail = json.error.message;
+    if (typeof json.error === 'string') {
+      detail = json.error;
+    } else if (typeof json.error.message === 'string') {
+      detail = json.error.message;
+      // OpenRouter у ошибок провайдера прячет понятную причину в metadata.raw.
+      if (detail === 'Provider returned error' && json.error.metadata &&
+          typeof json.error.metadata.raw === 'string') {
+        detail = json.error.metadata.raw;
+      }
+    }
   }
   if (!detail && json && typeof json.detail === 'string') detail = json.detail;
   if (!detail && typeof raw === 'string' && raw && !/^\s*</.test(raw)) detail = raw;
-  return String(detail).replace(/\s+/g, ' ').trim().slice(0, 200);
+  return String(detail).replace(/\s+/g, ' ').trim().slice(0, 240);
 }
 
 function httpError(status, detail) {
-  if (status === 401 || status === 403) {
-    return 'Ключ не подошёл или у него нет доступа к выбранной модели. Проверьте ключ.';
+  if (status === 401) {
+    return 'Ключ не подошёл: сервис не принял ключ API. Проверьте, что скопирован весь ключ, и сохраните его заново.';
+  }
+  if (status === 403) {
+    // 403 — это отказ в доступе, а не обязательно плохой ключ. У OpenRouter
+    // так выглядит и блокировка по региону/политике безопасности.
+    if (/security policy/i.test(detail)) {
+      return 'Доступ запрещён политикой безопасности сервиса (код 403). Это не ошибка ключа: запрос не дошёл до модели — проверьте доступ к сервису из вашей сети или региона.';
+    }
+    return 'Доступ запрещён (код 403)' + (detail ? ': ' + detail : '') +
+      '. Проверьте, есть ли у ключа доступ к выбранной модели.';
   }
   if (status === 402) return 'У выбранной модели закончился бесплатный лимит или требуется баланс.';
-  if (status === 404) return 'Модель или адрес API не найдены. Проверьте название модели и адрес.';
-  if (status === 429) return 'Слишком много запросов или исчерпан дневной лимит. Попробуйте позже.';
+  if (status === 404) {
+    return 'Модель или адрес API не найдены. Проверьте название модели и адрес.' +
+      (detail ? ' (' + detail + ')' : '');
+  }
+  if (status === 429) {
+    return 'Слишком много запросов или модель сейчас перегружена у провайдера. Попробуйте позже или выберите другую модель.';
+  }
   if (status === 400) {
     return 'Запрос отклонён' + (detail ? ': ' + detail : '. Проверьте название модели.');
   }

@@ -1807,6 +1807,7 @@ async function runAiTest({ mainWindow, app, store, secretStore, ai, getPetWindow
   const path = require('path');
   const os = require('os');
   const http = require('http');
+  const { nativeTheme } = require('electron');
 
   const dataFile = store.file();
   const keyFile = secretStore.file();
@@ -1873,6 +1874,22 @@ async function runAiTest({ mainWindow, app, store, secretStore, ai, getPetWindow
           if (serverMode === 'unauthorized') {
             res.writeHead(401, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ error: { message: 'Invalid API key' } }));
+            return;
+          }
+          if (serverMode === 'forbidden') {
+            res.writeHead(403, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: false, error: 'Access denied by security policy.' }));
+            return;
+          }
+          if (serverMode === 'rate-limited') {
+            res.writeHead(429, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({
+              error: {
+                message: 'Provider returned error',
+                code: 429,
+                metadata: { raw: 'google/gemma-4-31b-it:free is temporarily rate-limited upstream.' }
+              }
+            }));
             return;
           }
           if (serverMode === 'empty') {
@@ -1949,6 +1966,44 @@ async function runAiTest({ mainWindow, app, store, secretStore, ai, getPetWindow
     check('поле ключа скрыто точками и пустое',
       initialUi.keyType === 'password' && initialUi.keyValue === '');
     check('без ключа кнопка очистки недоступна', initialUi.clearDisabled);
+
+    // Тёмная тема Windows не должна делать вводимый текст белым на светлом фоне.
+    const prevTheme = nativeTheme.themeSource;
+    let darkFields = null;
+    try {
+      nativeTheme.themeSource = 'dark';
+      await wait(350);
+      darkFields = await mainJs(`(() => {
+        const probe = (id) => {
+          const el = document.getElementById(id);
+          const cs = getComputedStyle(el);
+          return {
+            color: cs.color,
+            background: cs.backgroundColor,
+            placeholder: getComputedStyle(el, '::placeholder').color
+          };
+        };
+        return {
+          dark: matchMedia('(prefers-color-scheme: dark)').matches,
+          fields: {
+            chat: probe('chat-input'),
+            search: probe('search'),
+            model: probe('ai-model'),
+            key: probe('ai-key')
+          }
+        };
+      })()`);
+    } finally {
+      nativeTheme.themeSource = prevTheme;
+    }
+    await wait(250);
+    check('в тёмной теме Windows текст в полях ввода остаётся тёмным',
+      !!darkFields && darkFields.dark === true &&
+      Object.values(darkFields.fields).every((s) =>
+        s.color === 'rgb(30, 36, 31)' &&
+        s.background === 'rgb(253, 252, 249)' &&
+        s.placeholder === 'rgb(107, 116, 105)'),
+      JSON.stringify(darkFields));
 
     const status0 = await mainJs(`window.keeper.aiStatus()`);
     check('шифрование Windows доступно', status0 && status0.encryptionAvailable === true,
@@ -2198,6 +2253,33 @@ async function runAiTest({ mainWindow, app, store, secretStore, ai, getPetWindow
       JSON.stringify(bubbleState));
     check('в настроенной нейросети пузырь не пишет «нужен ключ»',
       bubbleState.noteHidden && !bubbleState.typing);
+
+    const prevBubbleTheme = nativeTheme.themeSource;
+    let bubbleDark = null;
+    try {
+      nativeTheme.themeSource = 'dark';
+      await wait(350);
+      bubbleDark = await petJs(`(() => {
+        const el = document.getElementById('bubble-input');
+        const cs = getComputedStyle(el);
+        return {
+          dark: matchMedia('(prefers-color-scheme: dark)').matches,
+          color: cs.color,
+          background: cs.backgroundColor,
+          placeholder: getComputedStyle(el, '::placeholder').color
+        };
+      })()`);
+    } finally {
+      nativeTheme.themeSource = prevBubbleTheme;
+    }
+    await wait(250);
+    check('в тёмной теме Windows текст в поле пузыря остаётся тёмным',
+      !!bubbleDark && bubbleDark.dark === true &&
+      bubbleDark.color === 'rgb(32, 48, 42)' &&
+      bubbleDark.background === 'rgb(255, 255, 255)' &&
+      bubbleDark.placeholder === 'rgb(123, 136, 129)',
+      JSON.stringify(bubbleDark));
+
     const bubbleRequest = requests[0];
     const bubbleMessages = bubbleRequest && bubbleRequest.body && Array.isArray(bubbleRequest.body.messages)
       ? bubbleRequest.body.messages.slice(1) : [];
@@ -2341,6 +2423,33 @@ async function runAiTest({ mainWindow, app, store, secretStore, ai, getPetWindow
     check('в основном режиме поле адреса скрыто',
       finalUi.urlHidden && finalUi.openrouter && !finalUi.saveDisabled,
       JSON.stringify(finalUi));
+
+    // --- 9. Понятные ошибки 403 и 429 ---
+    serverMode = 'forbidden';
+    const forbidden = await ai.chatCompletion({
+      config: { mode: 'custom', baseUrl: baseUrl, model: TEST_MODEL },
+      apiKey: TEST_KEY,
+      messages: [{ role: 'user', content: 'Проверка 403' }],
+      timeoutMs: 5000
+    });
+    check('403 политики безопасности не обвиняет ключ',
+      !forbidden.ok && forbidden.error.indexOf('403') !== -1 &&
+      forbidden.error.indexOf('политикой безопасности') !== -1 &&
+      forbidden.error.indexOf('Ключ не подошёл') === -1,
+      forbidden.error);
+
+    serverMode = 'rate-limited';
+    const limited = await ai.chatCompletion({
+      config: { mode: 'custom', baseUrl: baseUrl, model: TEST_MODEL },
+      apiKey: TEST_KEY,
+      messages: [{ role: 'user', content: 'Проверка 429' }],
+      timeoutMs: 5000
+    });
+    check('429 объясняет перегрузку модели и советует выбрать другую',
+      !limited.ok && limited.error.indexOf('перегружена') !== -1 &&
+      limited.error.indexOf('другую модель') !== -1,
+      limited.error);
+    serverMode = 'reply';
 
     console.log('AITEST: ' + JSON.stringify({
       settingsShot: settingsShotPath,
