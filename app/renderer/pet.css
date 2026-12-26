@@ -329,3 +329,98 @@ html, body {
 .bubble-open:hover {
   text-decoration: underline;
 }
+
+
+/* ---------- тёмная тема пузыря ---------- */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+:root[data-theme="dark"] body {
+  color: #ECEFEA;
+}
+
+:root[data-theme="dark"] .bubble {
+  background: #1E211F;
+  border-color: rgba(255, 255, 255, .08);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, .45);
+}
+
+:root[data-theme="dark"] .bubble-name,
+:root[data-theme="dark"] .bubble-close,
+:root[data-theme="dark"] .bubble-typing {
+  color: #9AA69F;
+}
+
+:root[data-theme="dark"] .bubble-close:hover {
+  color: #ECEFEA;
+}
+
+:root[data-theme="dark"] .bubble-list::-webkit-scrollbar-thumb {
+  background: #3A423D;
+}
+
+:root[data-theme="dark"] .bubble-msg {
+  color: #E5E9E5;
+}
+
+:root[data-theme="dark"] .bubble-msg-user {
+  background: #243B2F;
+}
+
+:root[data-theme="dark"] .bubble-msg-pet {
+  background: #2A2E2C;
+  color: #E5E9E5;
+}
+
+:root[data-theme="dark"] .bubble-msg-time,
+:root[data-theme="dark"] .bubble-empty {
+  color: #8C9992;
+}
+
+:root[data-theme="dark"] .bubble-note {
+  color: #D9C9A9;
+  background: #332F26;
+}
+
+:root[data-theme="dark"] .bubble-note.is-error {
+  color: #F2A294;
+  background: #3A2421;
+}
+
+:root[data-theme="dark"] .bubble-input {
+  background: #171A18;
+  border-color: #3A403C;
+  color: #ECEFEA;
+}
+
+:root[data-theme="dark"] .bubble-input::placeholder {
+  color: #7F8B84;
+}
+
+:root[data-theme="dark"] .bubble-input:focus {
+  outline-color: #4B7A5E;
+}
+
+:root[data-theme="dark"] .bubble-send {
+  background: #5FA77C;
+  color: #0E1E15;
+}
+
+:root[data-theme="dark"] .bubble-send:hover {
+  background: #6EB88B;
+}
+
+:root[data-theme="dark"] .bubble-send:disabled {
+  background: #3A5143;
+  color: #8FA598;
+}
+
+:root[data-theme="dark"] .bubble-error {
+  color: #F2A294;
+  background: #3A2421;
+}
+
+:root[data-theme="dark"] .bubble-open {
+  color: #8BC9A5;
+}

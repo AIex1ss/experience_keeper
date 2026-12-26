@@ -3,9 +3,17 @@
 
 const { contextBridge, ipcRenderer } = require('electron');
 
+// Тему главного окна главный процесс передаёт при создании, чтобы не мигало
+// светлым фоном до загрузки data.json.
+const themeArg = process.argv.find((arg) => arg.startsWith('--keeper-theme='));
+const initialTheme = themeArg && themeArg.slice('--keeper-theme='.length) === 'dark'
+  ? 'dark'
+  : 'light';
+
 contextBridge.exposeInMainWorld('keeper', {
   version: '0.7.1',
   stage: 'питомец на столе',
+  initialTheme: initialTheme,
 
   // Проверка --pet-test шлёт события мыши сама; настоящую мышь окно питомца
   // в этом режиме не слушает, иначе курсор на рабочем столе сбивает проверку.

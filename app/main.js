@@ -51,9 +51,16 @@ function openExternalSafe(url) {
   }
 }
 
+// Фон окна под выбранную тему — чтобы при переключении и запуске не мигало.
+function themeBackground(theme) {
+  return theme === 'dark' ? '#121413' : '#F4F1EA';
+}
+
 // Обычное окно: меню, экраны, весь интерфейс.
 function createMainWindow() {
   const { width: areaW, height: areaH } = area();
+  const saved = store.load();
+  const initialTheme = saved && saved.theme === 'dark' ? 'dark' : 'light';
 
   mainWindow = new BrowserWindow({
     // Не больше рабочего стола: иначе на масштабе 125% окно не влезает в экран.
@@ -62,10 +69,11 @@ function createMainWindow() {
     minWidth: 900,
     minHeight: 600,
     title: 'Хранитель опыта',
-    backgroundColor: '#F4F1EA',
+    backgroundColor: themeBackground(initialTheme),
     show: false, // показать, когда страница готова — чтобы не мигало белым
     webPreferences: {
-      preload: path.join(__dirname, 'preload.js')
+      preload: path.join(__dirname, 'preload.js'),
+      additionalArguments: ['--keeper-theme=' + initialTheme]
     }
   });
 
@@ -1037,6 +1045,11 @@ app.whenReady().then(() => {
     // Сообщения с диска, которых нет во входящей копии, не теряем.
     mergeMessages(data, store.load());
     store.save(data);
+
+    // Смена темы сразу меняет и фон окна (видно на углах и при сворачивании).
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.setBackgroundColor(themeBackground(data && data.theme));
+    }
 
     // Настройка «Питомец ходит по рабочему столу» действует сразу.
     petState.walking = walkingEnabled(data);

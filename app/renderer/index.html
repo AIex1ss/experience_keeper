@@ -1,8 +1,9 @@
 <!doctype html>
-<html lang="ru">
+<html lang="ru" data-theme="light">
 <head>
 <meta charset="utf-8">
 <title>Хранитель опыта</title>
+<script>if (window.keeper && window.keeper.initialTheme === 'dark') document.documentElement.dataset.theme = 'dark';</script>
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -85,22 +86,29 @@
 
       <div class="composer">
         <div class="chips" id="chips"></div>
-        <div class="input-row" id="chat-input-row">
-          <textarea id="chat-input" placeholder="Напишите ответ…"></textarea>
+        <div class="composer-pill" id="chat-input-row">
+          <textarea id="chat-input" rows="1" placeholder="Напишите ответ…"></textarea>
           <div class="voice-track" id="voice-track" role="group" aria-label="Запись голоса" hidden>
             <span class="voice-dot" aria-hidden="true"></span>
             <div class="voice-wave" id="voice-wave" aria-hidden="true"></div>
             <span class="voice-time" id="voice-time">0:00</span>
-            <button class="btn voice-stop-btn" id="voice-stop" type="button">Остановить</button>
           </div>
-          <button class="btn voice-btn" id="chat-voice" type="button"
+          <button class="composer-icon-btn voice-btn" id="chat-voice" type="button"
                   title="Голосовой ввод: записать речь и распознать её в текст"
                   aria-label="Голосовой ввод"><svg viewBox="0 0 24 24" width="22" height="22"
                   aria-hidden="true" focusable="false"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z"
                   fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path
                   d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6" fill="none" stroke="currentColor"
                   stroke-width="1.8" stroke-linecap="round"/></svg></button>
-          <button class="btn btn-primary" id="chat-send">Отправить</button>
+          <button class="composer-icon-btn voice-stop-btn" id="voice-stop" type="button"
+                  title="Остановить запись" aria-label="Остановить запись" hidden>
+            <span class="voice-stop-square" aria-hidden="true"></span>
+          </button>
+          <button class="composer-icon-btn send-btn" id="chat-send" type="button"
+                  title="Отправить" aria-label="Отправить"><svg viewBox="0 0 24 24" width="22" height="22"
+                  aria-hidden="true" focusable="false"><path d="M12 19V5M6.5 10.5 12 5l5.5 5.5"
+                  fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"
+                  stroke-linejoin="round"/></svg></button>
         </div>
         <div class="voice-status" id="voice-status" role="status" aria-live="polite" hidden></div>
       </div>
@@ -166,6 +174,20 @@
   <section class="screen" id="screen-settings">
     <div class="screen-head">
       <h1>Настройки</h1>
+    </div>
+
+    <div class="card">
+      <div class="block-title">Оформление</div>
+      <div class="theme-choice" role="radiogroup" aria-label="Тема оформления">
+        <label class="theme-option">
+          <input type="radio" name="app-theme" id="theme-light" value="light" checked>
+          <span>Светлая</span>
+        </label>
+        <label class="theme-option">
+          <input type="radio" name="app-theme" id="theme-dark" value="dark">
+          <span>Тёмная</span>
+        </label>
+      </div>
     </div>
 
     <div class="card">
@@ -282,7 +304,7 @@
       <div class="guide-tips">
         <p><b>403 «Access denied by security policy»</b> — ограничение доступа из вашей сети или региона, а не ошибка ключа. Включите или смените VPN.</p>
         <p><b>401</b> — ключ не подошёл: проверьте, что скопирован весь ключ, и сохраните его заново. <b>429</b> — бесплатная модель перегружена: попробуйте позже или выберите другую из пяти в списке.</p>
-        <p><b>Голосовой ввод.</b> В «Разговоре» нажмите <b>иконку микрофона</b>, скажите фразу и нажмите <b>«Остановить»</b>. Пока идёт запись, вместо поля ввода видна звуковая дорожка с уровнем громкости и таймером. Речь распознаётся на этом компьютере (Whisper small; при первом запуске один раз скачивается модель около 250 МБ, нужен интернет) и текст появляется в поле сообщения — его можно проверить и отправить любой выбранной модели. Звук записи в нейросеть не отправляется: уходит только текст после нажатия «Отправить».</p>
+        <p><b>Голосовой ввод.</b> В «Разговоре» нажмите <b>иконку микрофона</b>, скажите фразу и нажмите <b>кнопку остановки с квадратом</b>. Пока идёт запись, поле ввода превращается в звуковую дорожку: точка, волна, таймер и кнопка остановки на месте микрофона. Речь распознаётся на этом компьютере (Whisper small; при первом запуске один раз скачивается модель около 250 МБ, нужен интернет) и текст появляется в поле сообщения — его можно проверить и отправить любой выбранной модели. Звук записи в нейросеть не отправляется: уходит только текст после нажатия кнопки отправки.</p>
       </div>
     </div>
   </section>

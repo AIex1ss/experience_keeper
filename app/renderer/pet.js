@@ -287,9 +287,15 @@ function layoutBubble() {
   }
 }
 
+function applyTheme() {
+  const dark = !!(data && data.theme === 'dark');
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+}
+
 async function loadData() {
   if (!window.keeper) return;
   data = await window.keeper.load();
+  applyTheme();
 }
 
 function renderBubble() {

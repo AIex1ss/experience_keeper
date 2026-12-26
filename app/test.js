@@ -1984,6 +1984,11 @@ async function runAiTest({ mainWindow, app, store, secretStore, ai, getPetWindow
         voiceTrackHidden: document.getElementById('voice-track').hidden,
         voiceTrackBars: document.getElementById('voice-wave').children.length,
         voiceStopBtn: !!document.getElementById('voice-stop'),
+        voiceStopHidden: document.getElementById('voice-stop').hidden,
+        stopSquare: !!document.querySelector('#voice-stop .voice-stop-square'),
+        sendLabel: (document.getElementById('chat-send') || { getAttribute: () => '' }).getAttribute('aria-label') || '',
+        sendIcon: !!document.querySelector('#chat-send svg'),
+        sendText: (document.getElementById('chat-send') || {}).textContent || '',
         voiceStatusHidden: document.getElementById('voice-status').hidden,
         voiceBridge: typeof window.keeper.transcribeVoice === 'function',
         voiceApi: typeof window.KeeperVoice === 'object' && !!window.KeeperVoice
@@ -2007,12 +2012,15 @@ async function runAiTest({ mainWindow, app, store, secretStore, ai, getPetWindow
     check('кнопка голоса — иконка микрофона, дорожка и мост готовы, статус скрыт',
       initialUi.voiceLabel.indexOf('Голос') !== -1 && initialUi.voiceIcon &&
       initialUi.voiceTrackHidden && initialUi.voiceTrackBars === 28 &&
-      initialUi.voiceStopBtn && initialUi.voiceStatusHidden &&
+      initialUi.voiceStopBtn && initialUi.voiceStopHidden && initialUi.stopSquare &&
+      initialUi.sendLabel === 'Отправить' && initialUi.sendIcon &&
+      initialUi.sendText.trim() === '' && initialUi.voiceStatusHidden &&
       initialUi.voiceBridge && initialUi.voiceApi,
       JSON.stringify({ label: initialUi.voiceLabel, icon: initialUi.voiceIcon,
         trackHidden: initialUi.voiceTrackHidden, bars: initialUi.voiceTrackBars,
-        bridge: initialUi.voiceBridge, api: initialUi.voiceApi,
-        hidden: initialUi.voiceStatusHidden }));
+        stopHidden: initialUi.voiceStopHidden, sendLabel: initialUi.sendLabel,
+        sendIcon: initialUi.sendIcon, bridge: initialUi.voiceBridge,
+        api: initialUi.voiceApi, hidden: initialUi.voiceStatusHidden }));
     const legacyModelUi = await mainJs(`(() => {
       const select = document.getElementById('ai-model-select');
       const values = () => Array.from(select.options).map((o) => o.value);
@@ -2054,6 +2062,7 @@ async function runAiTest({ mainWindow, app, store, secretStore, ai, getPetWindow
             model: probe('ai-model'),
             key: probe('ai-key')
           },
+          composerBg: getComputedStyle(document.getElementById('chat-input-row')).backgroundColor,
           modelSelect: (() => {
             const cs = getComputedStyle(document.getElementById('ai-model-select'));
             return { color: cs.color, background: cs.backgroundColor };
@@ -2066,13 +2075,79 @@ async function runAiTest({ mainWindow, app, store, secretStore, ai, getPetWindow
     await wait(250);
     check('в тёмной теме Windows текст в полях ввода остаётся тёмным',
       !!darkFields && darkFields.dark === true &&
-      Object.values(darkFields.fields).every((s) =>
-        s.color === 'rgb(30, 36, 31)' &&
-        s.background === 'rgb(253, 252, 249)' &&
-        s.placeholder === 'rgb(107, 116, 105)') &&
+      ['search', 'model', 'key'].every((id) => {
+        const s = darkFields.fields[id];
+        return s.color === 'rgb(30, 36, 31)' &&
+          s.background === 'rgb(253, 252, 249)' &&
+          s.placeholder === 'rgb(107, 116, 105)';
+      }) &&
+      darkFields.fields.chat.color === 'rgb(20, 21, 20)' &&
+      darkFields.fields.chat.background === 'rgba(0, 0, 0, 0)' &&
+      darkFields.fields.chat.placeholder === 'rgb(107, 116, 105)' &&
+      darkFields.composerBg === 'rgb(240, 239, 236)' &&
       darkFields.modelSelect.color === 'rgb(30, 36, 31)' &&
       darkFields.modelSelect.background === 'rgb(253, 252, 249)',
       JSON.stringify(darkFields));
+
+    // --- тема приложения: светлая / тёмная ---
+    const themeUi = await mainJs(`(async () => {
+      const nav = document.querySelector('.nav-item[data-screen="settings"]');
+      if (nav) nav.click();
+      const before = {
+        theme: DATA.theme,
+        rootTheme: document.documentElement.dataset.theme,
+        lightChecked: document.getElementById('theme-light').checked,
+        darkChecked: document.getElementById('theme-dark').checked,
+        bodyBg: getComputedStyle(document.body).backgroundColor
+      };
+      const dark = document.getElementById('theme-dark');
+      dark.checked = true;
+      dark.dispatchEvent(new Event('change', { bubbles: true }));
+      const after = {
+        theme: DATA.theme,
+        rootTheme: document.documentElement.dataset.theme,
+        lightChecked: document.getElementById('theme-light').checked,
+        darkChecked: document.getElementById('theme-dark').checked,
+        bodyBg: getComputedStyle(document.body).backgroundColor,
+        ink: getComputedStyle(document.body).color,
+        fieldBg: getComputedStyle(document.getElementById('ai-key')).backgroundColor,
+        fieldInk: getComputedStyle(document.getElementById('ai-key')).color,
+        composerBg: getComputedStyle(document.getElementById('chat-input-row')).backgroundColor,
+        sendBg: getComputedStyle(document.getElementById('chat-send')).backgroundColor,
+        scheme: getComputedStyle(document.documentElement).colorScheme
+      };
+      await flushSave();
+      const saved = await window.keeper.load();
+      const loadedTheme = saved && saved.theme;
+      const light = document.getElementById('theme-light');
+      light.checked = true;
+      light.dispatchEvent(new Event('change', { bubbles: true }));
+      const back = {
+        theme: DATA.theme,
+        rootTheme: document.documentElement.dataset.theme,
+        lightChecked: document.getElementById('theme-light').checked,
+        bodyBg: getComputedStyle(document.body).backgroundColor
+      };
+      await flushSave();
+      return { before: before, after: after, loadedTheme: loadedTheme, back: back };
+    })()`);
+    check('в настройках есть переключение светлой и тёмной темы',
+      themeUi.before.theme === 'light' && themeUi.before.rootTheme === 'light' &&
+      themeUi.before.lightChecked && !themeUi.before.darkChecked &&
+      themeUi.after.theme === 'dark' && themeUi.after.rootTheme === 'dark' &&
+      !themeUi.after.lightChecked && themeUi.after.darkChecked &&
+      themeUi.after.scheme === 'dark' &&
+      themeUi.after.bodyBg === 'rgb(18, 20, 19)' &&
+      themeUi.after.ink === 'rgb(236, 239, 234)' &&
+      themeUi.after.fieldBg === 'rgb(21, 24, 22)' &&
+      themeUi.after.fieldInk === 'rgb(236, 239, 234)' &&
+      themeUi.after.composerBg === 'rgb(40, 44, 41)' &&
+      themeUi.after.sendBg === 'rgb(242, 244, 241)' &&
+      themeUi.loadedTheme === 'dark' &&
+      themeUi.back.theme === 'light' && themeUi.back.rootTheme === 'light' &&
+      themeUi.back.lightChecked &&
+      themeUi.back.bodyBg === 'rgb(244, 241, 234)',
+      JSON.stringify(themeUi));
 
     // --- вкладка «Инструкция» ---
     const guide = await mainJs(`(() => {
@@ -2243,19 +2318,25 @@ async function runAiTest({ mainWindow, app, store, secretStore, ai, getPetWindow
       const track = document.getElementById('voice-track');
       const input = document.getElementById('chat-input');
       const row = document.getElementById('chat-input-row');
-      const button = document.getElementById('chat-voice');
+      const mic = document.getElementById('chat-voice');
+      const stop = document.getElementById('voice-stop');
+      const pill = document.getElementById('chat-input-row');
       const bars = document.getElementById('voice-wave').children;
       const snapshot = {
         trackHidden: track.hidden,
         inputHidden: input.hidden,
+        micHidden: mic.hidden,
+        stopHidden: stop.hidden,
+        stopLabel: stop.getAttribute('aria-label') || '',
+        stopSquare: !!document.querySelector('#voice-stop .voice-stop-square'),
         rowRecording: row.classList.contains('is-recording'),
         trackDisplay: getComputedStyle(track).display,
         trackWidth: Math.round(track.getBoundingClientRect().width),
+        pillBg: getComputedStyle(pill).backgroundColor,
+        pillRadius: getComputedStyle(pill).borderRadius,
         time: document.getElementById('voice-time').textContent,
         bars: bars.length,
         lastBar: bars[bars.length - 1].style.transform,
-        buttonLabel: button.getAttribute('aria-label') || '',
-        buttonRecording: button.classList.contains('is-recording'),
         sendDisabled: document.getElementById('chat-send').disabled
       };
       stopVoiceTrackAnimation();
@@ -2263,15 +2344,18 @@ async function runAiTest({ mainWindow, app, store, secretStore, ai, getPetWindow
       updateVoiceButton();
       return snapshot;
     })()`);
-    check('во время записи поле скрыто, показана аудиодорожка с волной и таймером',
+    check('во время записи поле скрыто, показана аудиодорожка, остановка на месте микрофона',
       !voiceTrackUi.trackHidden && voiceTrackUi.inputHidden &&
+      voiceTrackUi.micHidden && !voiceTrackUi.stopHidden &&
       voiceTrackUi.rowRecording && voiceTrackUi.trackDisplay === 'flex' &&
       voiceTrackUi.trackWidth > 100 && voiceTrackUi.time === '0:00' &&
       voiceTrackUi.bars === 28 &&
       voiceTrackUi.lastBar !== 'scaleY(0.16)' &&
-      voiceTrackUi.buttonLabel.indexOf('Остановить') !== -1 &&
-      voiceTrackUi.buttonRecording && voiceTrackUi.sendDisabled,
+      voiceTrackUi.stopLabel.indexOf('Остановить') !== -1 &&
+      voiceTrackUi.stopSquare && voiceTrackUi.pillBg === 'rgb(240, 239, 236)' &&
+      voiceTrackUi.pillRadius === '28px' && voiceTrackUi.sendDisabled,
       JSON.stringify(voiceTrackUi));
+
     await mainJs(`(() => {
       clearTimeout(voiceTimer);
       voiceTimer = null;
@@ -2290,14 +2374,19 @@ async function runAiTest({ mainWindow, app, store, secretStore, ai, getPetWindow
         buttonLabel: document.getElementById('chat-voice').getAttribute('aria-label') || '',
         disabled: document.getElementById('chat-voice').disabled,
         trackHidden: document.getElementById('voice-track').hidden,
-        inputHidden: document.getElementById('chat-input').hidden
+        inputHidden: document.getElementById('chat-input').hidden,
+        micHidden: document.getElementById('chat-voice').hidden,
+        stopHidden: document.getElementById('voice-stop').hidden,
+        sendDisabled: document.getElementById('chat-send').disabled
       };
     })()`);
     check('слишком короткая запись в окне не уходит в распознавание',
       !voiceShortUi.hidden && voiceShortUi.error &&
       voiceShortUi.status.indexOf('Слишком короткая') !== -1 &&
       voiceShortUi.buttonLabel.indexOf('Голос') !== -1 && !voiceShortUi.disabled &&
-      voiceShortUi.trackHidden && !voiceShortUi.inputHidden,
+      voiceShortUi.trackHidden && !voiceShortUi.inputHidden &&
+      !voiceShortUi.micHidden && voiceShortUi.stopHidden &&
+      !voiceShortUi.sendDisabled,
       JSON.stringify(voiceShortUi));
     await mainJs(`(() => { setVoiceStatus('', ''); return true; })()`);
 

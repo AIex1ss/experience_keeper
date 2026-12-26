@@ -395,8 +395,12 @@ function setVoiceTrackVisible(visible) {
   const track = document.getElementById('voice-track');
   const input = document.getElementById('chat-input');
   const row = document.getElementById('chat-input-row');
+  const mic = document.getElementById('chat-voice');
+  const stop = document.getElementById('voice-stop');
   if (track) track.hidden = !visible;
   if (input) input.hidden = !!visible;
+  if (mic) mic.hidden = !!visible;
+  if (stop) stop.hidden = !visible;
   if (row) row.classList.toggle('is-recording', !!visible);
 }
 
@@ -462,25 +466,23 @@ function stopVoiceTrackAnimation() {
 
 function updateVoiceButton() {
   const button = document.getElementById('chat-voice');
-  if (!button) return;
-  button.disabled = voiceStarting || voiceTranscribing;
-  button.classList.toggle('is-recording', !!voiceRecorder);
-  button.classList.toggle('is-busy', voiceStarting || voiceTranscribing);
-  button.setAttribute('aria-pressed', voiceRecorder ? 'true' : 'false');
-  let label = 'Голосовой ввод';
-  let tip = 'Голосовой ввод: записать речь и распознать её в текст';
-  if (voiceStarting) {
-    label = 'Включаю микрофон…';
-    tip = label;
-  } else if (voiceTranscribing) {
-    label = 'Распознаю речь…';
-    tip = label;
-  } else if (voiceRecorder) {
-    label = 'Остановить запись';
-    tip = 'Остановить запись и распознать речь';
+  const stop = document.getElementById('voice-stop');
+  if (button) {
+    button.disabled = voiceStarting || voiceTranscribing;
+    button.classList.toggle('is-busy', voiceStarting || voiceTranscribing);
+    let label = 'Голосовой ввод';
+    let tip = 'Голосовой ввод: записать речь и распознать её в текст';
+    if (voiceStarting) {
+      label = 'Включаю микрофон…';
+      tip = label;
+    } else if (voiceTranscribing) {
+      label = 'Распознаю речь…';
+      tip = label;
+    }
+    button.setAttribute('aria-label', label);
+    button.title = tip;
   }
-  button.setAttribute('aria-label', label);
-  button.title = tip;
+  if (stop) stop.disabled = voiceStarting || voiceTranscribing;
 
   const send = document.getElementById('chat-send');
   if (send) send.disabled = voiceStarting || !!voiceRecorder || voiceTranscribing;
@@ -517,7 +519,7 @@ async function startVoiceRecording() {
     voiceRecorder = recorder;
     updateVoiceButton();
     startVoiceTrackAnimation();
-    setVoiceStatus('Идёт запись. Говорите, а когда закончите — нажмите «Остановить».', 'is-recording');
+    setVoiceStatus('', 'is-recording');
     clearTimeout(voiceTimer);
     voiceTimer = setTimeout(() => {
       voiceTimer = null;
@@ -547,7 +549,7 @@ async function stopVoiceRecording() {
 
   if (!recorded || !recorded.pcm16Base64 || recorded.durationMs < 250) {
     updateVoiceButton();
-    setVoiceStatus('Слишком короткая запись — скажите хотя бы пару слов и нажмите «Остановить».', 'is-error');
+    setVoiceStatus('Слишком короткая запись — скажите хотя бы пару слов и нажмите кнопку остановки.', 'is-error');
     return;
   }
 
@@ -1061,6 +1063,31 @@ function wireCapsule() {
 
 /* ================= настройки ================= */
 
+function normalizeTheme(value) {
+  return value === 'dark' ? 'dark' : 'light';
+}
+
+function applyTheme(theme) {
+  const raw = theme === undefined ? (DATA && DATA.theme) : theme;
+  const value = normalizeTheme(raw);
+  document.documentElement.dataset.theme = value;
+  const light = document.getElementById('theme-light');
+  const dark = document.getElementById('theme-dark');
+  if (light) light.checked = value === 'light';
+  if (dark) dark.checked = value === 'dark';
+}
+
+function wireTheme() {
+  for (const input of document.querySelectorAll('input[name="app-theme"]')) {
+    input.addEventListener('change', () => {
+      if (!input.checked) return;
+      DATA.theme = normalizeTheme(input.value);
+      applyTheme(DATA.theme);
+      saveSoon();
+    });
+  }
+}
+
 function renderSettings() {
   const rows = document.getElementById('settings-rows');
   rows.innerHTML = '';
@@ -1081,6 +1108,7 @@ function renderSettings() {
     row.append(el('span', 'cap-name', setting.name), label);
     rows.append(row);
   }
+  applyTheme();
 }
 
 /* ================= настройки нейросети ================= */
@@ -1479,6 +1507,7 @@ function handleAiState(state) {
 }
 
 function renderAll() {
+  applyTheme();
   renderSidebar();
   renderPet();
   renderChat();
@@ -1538,6 +1567,10 @@ async function boot() {
       if (!DATA.pet) DATA.pet = DEFAULT_DATA.pet;
       // Раньше раздел назывался «Знание» — фильтр «Знания» его не находил.
       let migrated = false;
+      if (DATA.theme !== 'dark' && DATA.theme !== 'light') {
+        DATA.theme = DEFAULT_DATA.theme;
+        migrated = true;
+      }
       // Старый файл не знает про настройки нейросети — добавляем образец.
       // Ключ сюда не входит: он лежит отдельно в зашифрованном виде.
       if (!DATA.ai || typeof DATA.ai !== 'object') {
@@ -1596,6 +1629,7 @@ async function boot() {
   wireVoice();
   wireKnowledge();
   wireCapsule();
+  wireTheme();
   wireAiSettings();
   wireGuide();
   renderAll();
