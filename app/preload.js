@@ -11,7 +11,7 @@ const initialTheme = themeArg && themeArg.slice('--keeper-theme='.length) === 'd
   : 'light';
 
 contextBridge.exposeInMainWorld('keeper', {
-  version: '0.7.1',
+  version: '0.8.0',
   stage: 'питомец на столе',
   initialTheme: initialTheme,
 
