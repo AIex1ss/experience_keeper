@@ -6,7 +6,7 @@
 
 'use strict';
 
-const MODEL_ID = 'onnx-community/whisper-base';
+const MODEL_ID = 'onnx-community/whisper-small';
 const TARGET_SAMPLE_RATE = 16000;
 const MIN_SECONDS = 0.25;
 const MAX_SECONDS = 60;
@@ -15,6 +15,25 @@ const MAX_SECONDS = 60;
 const MAX_BASE64_CHARS = 8 * 1024 * 1024;
 const MIN_PEAK = 0.002;
 const MAX_TEXT_LENGTH = 4000;
+const TRIM_FRAME_SECONDS = 0.025;
+const TRIM_PAD_SECONDS = 0.25;
+const TRIM_RELATIVE_THRESHOLD = 0.08;
+const TRIM_MIN_THRESHOLD = 0.0012;
+const NORMALIZE_PEAK = 0.9;
+
+// Параметры декодирования Whisper: модель small точнее base на русском, а
+// no_repeat_ngram_size и max_new_tokens не дают ей зацикливаться на тишине,
+// шуме или неразборчивой речи (вместо текста раньше могло быть 25 секунд
+// повторов одной фразы).
+const TRANSCRIBE_OPTIONS = Object.freeze({
+  language: 'russian',
+  task: 'transcribe',
+  chunk_length_s: 30,
+  stride_length_s: 5,
+  max_new_tokens: 256,
+  no_repeat_ngram_size: 4,
+  repetition_penalty: 1.05
+});
 
 let transcriberPromise = null;
 let transcriberCacheDir = '';
@@ -112,6 +131,76 @@ function audioPeak(samples) {
   return peak;
 }
 
+// Отрезает тишину по краям записи, оставляя запас 0.25 с, чтобы не срезать
+// тихие согласные. Это уменьшает «выдумки» Whisper на длинных паузах.
+// Порог адаптивный: считается от самой громкой рамки записи (25 мс).
+function trimSilence(samples, sampleRate) {
+  if (!samples || !samples.length) return samples;
+  const rate = Number(sampleRate) > 0 ? Number(sampleRate) : TARGET_SAMPLE_RATE;
+  const frameSize = Math.max(1, Math.round(rate * TRIM_FRAME_SECONDS));
+  const frameCount = Math.floor(samples.length / frameSize);
+  if (frameCount < 2) return samples;
+
+  const rms = new Float64Array(frameCount);
+  let loudest = 0;
+  for (let f = 0; f < frameCount; f += 1) {
+    let sum = 0;
+    const start = f * frameSize;
+    for (let i = 0; i < frameSize; i += 1) {
+      const value = samples[start + i];
+      if (Number.isFinite(value)) sum += value * value;
+    }
+    const value = Math.sqrt(sum / frameSize);
+    rms[f] = value;
+    if (value > loudest) loudest = value;
+  }
+  if (loudest <= 0) return samples;
+
+  const threshold = Math.max(TRIM_MIN_THRESHOLD, loudest * TRIM_RELATIVE_THRESHOLD);
+  let first = -1;
+  let last = -1;
+  for (let f = 0; f < frameCount; f += 1) {
+    if (rms[f] >= threshold) {
+      if (first === -1) first = f;
+      last = f;
+    }
+  }
+  if (first === -1) return samples;
+
+  const pad = Math.round(rate * TRIM_PAD_SECONDS);
+  const start = Math.max(0, first * frameSize - pad);
+  const end = Math.min(samples.length, (last + 1) * frameSize + pad);
+  return end > start ? samples.subarray(start, end) : samples;
+}
+
+// Убирает постоянное смещение и приводит громкость к одному уровню: тихий
+// микрофон и запись с включённым AGC не должны давать разный результат.
+function preprocessSamples(samples, sampleRate) {
+  if (!samples || !samples.length) return new Float32Array(0);
+  const trimmed = trimSilence(samples, sampleRate);
+  let sum = 0;
+  let peak = 0;
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const value = Number.isFinite(trimmed[i]) ? trimmed[i] : 0;
+    sum += value;
+  }
+  const mean = sum / trimmed.length;
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const value = (Number.isFinite(trimmed[i]) ? trimmed[i] : 0) - mean;
+    const magnitude = Math.abs(value);
+    if (magnitude > peak) peak = magnitude;
+  }
+
+  const out = new Float32Array(trimmed.length);
+  if (peak <= 0) return out;
+  const gain = NORMALIZE_PEAK / peak;
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const value = (Number.isFinite(trimmed[i]) ? trimmed[i] : 0) - mean;
+    out[i] = value * gain;
+  }
+  return out;
+}
+
 function normalizeResult(output) {
   const text = output && typeof output.text === 'string'
     ? output.text.replace(/\s+/g, ' ').trim().slice(0, MAX_TEXT_LENGTH)
@@ -147,10 +236,15 @@ async function transcribeSamples(samples, options) {
     ? samples
     : resampleLinear(samples, rate, TARGET_SAMPLE_RATE);
 
+  const prepared = preprocessSamples(mono, TARGET_SAMPLE_RATE);
+  if (prepared.length < TARGET_SAMPLE_RATE * MIN_SECONDS) {
+    return { ok: false, error: 'Слишком короткая запись — скажите хотя бы пару слов.' };
+  }
+
   // Тестовый путь: проверки могут подставить свою функцию вместо модели.
   if (typeof opts.transcriber === 'function') {
     try {
-      const output = await opts.transcriber(mono);
+      const output = await opts.transcriber(prepared, TRANSCRIBE_OPTIONS);
       return normalizeResult(output);
     } catch (err) {
       return { ok: false, error: 'Не удалось распознать речь. Попробуйте ещё раз.' };
@@ -170,12 +264,7 @@ async function transcribeSamples(samples, options) {
   }
 
   try {
-    const output = await transcriber(mono, {
-      language: 'russian',
-      task: 'transcribe',
-      chunk_length_s: 30,
-      stride_length_s: 5
-    });
+    const output = await transcriber(prepared, TRANSCRIBE_OPTIONS);
     return normalizeResult(output);
   } catch (err) {
     console.log('VOICE: transcribe failed ' + String(err && err.message ? err.message : err).slice(0, 300));
@@ -202,9 +291,12 @@ module.exports = {
   MAX_SECONDS,
   MAX_BASE64_CHARS,
   MIN_PEAK,
+  TRANSCRIBE_OPTIONS,
   decodeBase64Pcm16,
   resampleLinear,
   audioPeak,
+  trimSilence,
+  preprocessSamples,
   transcribeSamples,
   transcribePcm16Base64
 };

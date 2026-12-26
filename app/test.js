@@ -1979,7 +1979,11 @@ async function runAiTest({ mainWindow, app, store, secretStore, ai, getPetWindow
         keyType: document.getElementById('ai-key').type,
         keyValue: document.getElementById('ai-key').value,
         clearDisabled: document.getElementById('ai-clear-key').disabled,
-        voiceButton: (document.getElementById('chat-voice') || {}).textContent || '',
+        voiceLabel: (document.getElementById('chat-voice') || { getAttribute: () => '' }).getAttribute('aria-label') || '',
+        voiceIcon: !!document.querySelector('#chat-voice svg'),
+        voiceTrackHidden: document.getElementById('voice-track').hidden,
+        voiceTrackBars: document.getElementById('voice-wave').children.length,
+        voiceStopBtn: !!document.getElementById('voice-stop'),
         voiceStatusHidden: document.getElementById('voice-status').hidden,
         voiceBridge: typeof window.keeper.transcribeVoice === 'function',
         voiceApi: typeof window.KeeperVoice === 'object' && !!window.KeeperVoice
@@ -2000,11 +2004,15 @@ async function runAiTest({ mainWindow, app, store, secretStore, ai, getPetWindow
     check('поле ключа скрыто точками и пустое',
       initialUi.keyType === 'password' && initialUi.keyValue === '');
     check('без ключа кнопка очистки недоступна', initialUi.clearDisabled);
-    check('кнопка голоса и мост распознавания готовы, статус скрыт',
-      initialUi.voiceButton.indexOf('Голос') !== -1 &&
-      initialUi.voiceStatusHidden && initialUi.voiceBridge && initialUi.voiceApi,
-      JSON.stringify({ button: initialUi.voiceButton, bridge: initialUi.voiceBridge,
-        api: initialUi.voiceApi, hidden: initialUi.voiceStatusHidden }));
+    check('кнопка голоса — иконка микрофона, дорожка и мост готовы, статус скрыт',
+      initialUi.voiceLabel.indexOf('Голос') !== -1 && initialUi.voiceIcon &&
+      initialUi.voiceTrackHidden && initialUi.voiceTrackBars === 28 &&
+      initialUi.voiceStopBtn && initialUi.voiceStatusHidden &&
+      initialUi.voiceBridge && initialUi.voiceApi,
+      JSON.stringify({ label: initialUi.voiceLabel, icon: initialUi.voiceIcon,
+        trackHidden: initialUi.voiceTrackHidden, bars: initialUi.voiceTrackBars,
+        bridge: initialUi.voiceBridge, api: initialUi.voiceApi,
+        hidden: initialUi.voiceStatusHidden }));
     const legacyModelUi = await mainJs(`(() => {
       const select = document.getElementById('ai-model-select');
       const values = () => Array.from(select.options).map((o) => o.value);
@@ -2088,6 +2096,8 @@ async function runAiTest({ mainWindow, app, store, secretStore, ai, getPetWindow
       guide.activeNav && guide.activeScreen && guide.steps >= 5 &&
       guide.text.indexOf('VPN') !== -1 && guide.text.indexOf('403') !== -1 &&
       guide.text.indexOf('sk-or-') !== -1 &&
+      guide.text.indexOf('иконку микрофона') !== -1 &&
+      guide.text.indexOf('250 МБ') !== -1 &&
       guide.text.indexOf('Проверить связь') !== -1,
       JSON.stringify({ steps: guide.steps, active: guide.activeScreen }));
     check('в инструкции есть только разрешённая ссылка на ключи OpenRouter',
@@ -2152,17 +2162,44 @@ async function runAiTest({ mainWindow, app, store, secretStore, ai, getPetWindow
       resampled.length === 8 && Math.abs(resampled[1] - 0.5) < 1e-6 &&
       Math.abs(resampled[2] - 1) < 1e-6 && Math.abs(resampled[6] + 1) < 1e-6,
       Array.from(resampled).join(','));
+    const padded = new Float32Array(16000 * 3);
+    for (let i = 16000; i < 32000; i += 1) {
+      padded[i] = Math.sin(2 * Math.PI * 220 * (i - 16000) / 16000) * 0.05;
+    }
+    const prepared = voice.preprocessSamples(padded, 16000);
+    let preparedSum = 0;
+    for (let i = 0; i < prepared.length; i += 1) preparedSum += prepared[i];
+    const preparedPeak = voice.audioPeak(prepared);
+    check('тишина по краям обрезается, тихая речь нормализуется',
+      prepared.length >= 23000 && prepared.length <= 25000 &&
+      Math.abs(preparedPeak - 0.9) < 0.02 &&
+      Math.abs(preparedSum / prepared.length) < 0.001,
+      JSON.stringify({ length: prepared.length, peak: preparedPeak,
+        mean: preparedSum / prepared.length }));
+    check('распознавание использует Whisper small и защиту от повторов',
+      voice.MODEL_ID === 'onnx-community/whisper-small' &&
+      voice.TRANSCRIBE_OPTIONS.language === 'russian' &&
+      voice.TRANSCRIBE_OPTIONS.chunk_length_s === 30 &&
+      voice.TRANSCRIBE_OPTIONS.max_new_tokens === 256 &&
+      voice.TRANSCRIBE_OPTIONS.no_repeat_ngram_size === 4 &&
+      voice.TRANSCRIBE_OPTIONS.repetition_penalty > 1,
+      JSON.stringify({ model: voice.MODEL_ID, options: voice.TRANSCRIBE_OPTIONS }));
     let injectedLength = 0;
+    let injectedOptions = null;
     const injected = await voice.transcribeSamples(sine(1, 8000, 0.2), {
       sampleRate: 8000,
-      transcriber: async (audio) => {
+      transcriber: async (audio, options) => {
         injectedLength = audio.length;
+        injectedOptions = options;
         return { text: '  Привет,\n это   проверка.  ' };
       }
     });
-    check('в распознавание уходит 16 кГц, текст нормализуется',
-      injected.ok && injected.text === 'Привет, это проверка.' && injectedLength === 16000,
-      JSON.stringify({ result: injected, length: injectedLength }));
+    check('в распознавание уходит 16 кГц с защитой от повторов, текст нормализуется',
+      injected.ok && injected.text === 'Привет, это проверка.' &&
+      injectedLength === 16000 && injectedOptions &&
+      injectedOptions.no_repeat_ngram_size === 4,
+      JSON.stringify({ result: injected, length: injectedLength,
+        options: injectedOptions }));
 
     const voiceUi = await mainJs(`(() => {
       const samples = new Float32Array(1600);
@@ -2175,7 +2212,10 @@ async function runAiTest({ mainWindow, app, store, secretStore, ai, getPetWindow
         b64: b64,
         b64Length: b64.length,
         res: Array.from(res),
-        button: document.getElementById('chat-voice').textContent
+        buttonLabel: document.getElementById('chat-voice').getAttribute('aria-label') || '',
+        buttonIcon: !!document.querySelector('#chat-voice svg'),
+        trackHidden: document.getElementById('voice-track').hidden,
+        inputHidden: document.getElementById('chat-input').hidden
       };
     })()`);
     const decodedUi = voice.decodeBase64Pcm16(voiceUi.b64);
@@ -2185,11 +2225,53 @@ async function runAiTest({ mainWindow, app, store, secretStore, ai, getPetWindow
       voiceUi.b64Length === 4268 && decodedUi.ok &&
       decodedUi.samples.length === 1600 && Math.abs(uiPeak - 0.5) < 0.02 &&
       voiceUi.res.length === 8 && Math.abs(voiceUi.res[1] - 0.5) < 1e-6 &&
-      Math.abs(voiceUi.res[2] - 1) < 1e-6 && Math.abs(voiceUi.res[6] + 1) < 1e-6,
+      Math.abs(voiceUi.res[2] - 1) < 1e-6 && Math.abs(voiceUi.res[6] + 1) < 1e-6 &&
+      voiceUi.buttonLabel.indexOf('Голос') !== -1 && voiceUi.buttonIcon &&
+      voiceUi.trackHidden && !voiceUi.inputHidden,
       JSON.stringify({ target: voiceUi.target, len: voiceUi.b64Length,
         samples: decodedUi.ok ? decodedUi.samples.length : 0, peak: uiPeak,
-        res: voiceUi.res }));
+        res: voiceUi.res, label: voiceUi.buttonLabel, icon: voiceUi.buttonIcon,
+        trackHidden: voiceUi.trackHidden, inputHidden: voiceUi.inputHidden }));
 
+    const voiceTrackUi = await mainJs(`(() => {
+      clearTimeout(voiceTimer);
+      voiceTimer = null;
+      voiceRecorder = { getLevel: () => 0.08, stop: () => null };
+      updateVoiceButton();
+      startVoiceTrackAnimation();
+      updateVoiceWave();
+      const track = document.getElementById('voice-track');
+      const input = document.getElementById('chat-input');
+      const row = document.getElementById('chat-input-row');
+      const button = document.getElementById('chat-voice');
+      const bars = document.getElementById('voice-wave').children;
+      const snapshot = {
+        trackHidden: track.hidden,
+        inputHidden: input.hidden,
+        rowRecording: row.classList.contains('is-recording'),
+        trackDisplay: getComputedStyle(track).display,
+        trackWidth: Math.round(track.getBoundingClientRect().width),
+        time: document.getElementById('voice-time').textContent,
+        bars: bars.length,
+        lastBar: bars[bars.length - 1].style.transform,
+        buttonLabel: button.getAttribute('aria-label') || '',
+        buttonRecording: button.classList.contains('is-recording'),
+        sendDisabled: document.getElementById('chat-send').disabled
+      };
+      stopVoiceTrackAnimation();
+      voiceRecorder = null;
+      updateVoiceButton();
+      return snapshot;
+    })()`);
+    check('во время записи поле скрыто, показана аудиодорожка с волной и таймером',
+      !voiceTrackUi.trackHidden && voiceTrackUi.inputHidden &&
+      voiceTrackUi.rowRecording && voiceTrackUi.trackDisplay === 'flex' &&
+      voiceTrackUi.trackWidth > 100 && voiceTrackUi.time === '0:00' &&
+      voiceTrackUi.bars === 28 &&
+      voiceTrackUi.lastBar !== 'scaleY(0.16)' &&
+      voiceTrackUi.buttonLabel.indexOf('Остановить') !== -1 &&
+      voiceTrackUi.buttonRecording && voiceTrackUi.sendDisabled,
+      JSON.stringify(voiceTrackUi));
     await mainJs(`(() => {
       clearTimeout(voiceTimer);
       voiceTimer = null;
@@ -2205,14 +2287,17 @@ async function runAiTest({ mainWindow, app, store, secretStore, ai, getPetWindow
         status: document.getElementById('voice-status').textContent,
         hidden: document.getElementById('voice-status').hidden,
         error: document.getElementById('voice-status').classList.contains('is-error'),
-        button: document.getElementById('chat-voice').textContent,
-        disabled: document.getElementById('chat-voice').disabled
+        buttonLabel: document.getElementById('chat-voice').getAttribute('aria-label') || '',
+        disabled: document.getElementById('chat-voice').disabled,
+        trackHidden: document.getElementById('voice-track').hidden,
+        inputHidden: document.getElementById('chat-input').hidden
       };
     })()`);
     check('слишком короткая запись в окне не уходит в распознавание',
       !voiceShortUi.hidden && voiceShortUi.error &&
       voiceShortUi.status.indexOf('Слишком короткая') !== -1 &&
-      voiceShortUi.button.indexOf('Голос') !== -1 && !voiceShortUi.disabled,
+      voiceShortUi.buttonLabel.indexOf('Голос') !== -1 && !voiceShortUi.disabled &&
+      voiceShortUi.trackHidden && !voiceShortUi.inputHidden,
       JSON.stringify(voiceShortUi));
     await mainJs(`(() => { setVoiceStatus('', ''); return true; })()`);
 

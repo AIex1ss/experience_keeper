@@ -375,6 +375,11 @@ let voiceRecorder = null;
 let voiceStarting = false;
 let voiceTranscribing = false;
 let voiceTimer = null;
+let voiceStartedAt = 0;
+let voiceFrame = null;
+const VOICE_BAR_COUNT = 28;
+const voiceLevels = [];
+let voiceBars = [];
 
 function setVoiceStatus(text, kind) {
   const node = document.getElementById('voice-status');
@@ -386,16 +391,99 @@ function setVoiceStatus(text, kind) {
   node.classList.toggle('is-recording', kind === 'is-recording');
 }
 
+function setVoiceTrackVisible(visible) {
+  const track = document.getElementById('voice-track');
+  const input = document.getElementById('chat-input');
+  const row = document.getElementById('chat-input-row');
+  if (track) track.hidden = !visible;
+  if (input) input.hidden = !!visible;
+  if (row) row.classList.toggle('is-recording', !!visible);
+}
+
+function updateVoiceWave() {
+  if (voiceFrame) {
+    window.cancelAnimationFrame(voiceFrame);
+    voiceFrame = null;
+  }
+  if (!voiceRecorder) return;
+
+  const elapsed = Math.max(0, Date.now() - voiceStartedAt);
+  const time = document.getElementById('voice-time');
+  if (time) {
+    const seconds = Math.floor(elapsed / 1000);
+    time.textContent = Math.floor(seconds / 60) + ':' +
+      String(seconds % 60).padStart(2, '0');
+  }
+
+  let level = 0;
+  if (typeof voiceRecorder.getLevel === 'function') {
+    try {
+      level = Number(voiceRecorder.getLevel());
+      if (!Number.isFinite(level)) level = 0;
+    } catch (err) {
+      level = 0;
+    }
+  }
+  voiceLevels.push(Math.max(0, Math.min(1, level * 12)));
+  while (voiceLevels.length > VOICE_BAR_COUNT) voiceLevels.shift();
+
+  const offset = VOICE_BAR_COUNT - voiceLevels.length;
+  for (let i = 0; i < voiceBars.length; i += 1) {
+    const value = i >= offset ? voiceLevels[i - offset] : 0;
+    const height = 0.16 + 0.84 * Math.min(1, value);
+    voiceBars[i].style.transform = 'scaleY(' + height.toFixed(2) + ')';
+  }
+  voiceFrame = window.requestAnimationFrame(updateVoiceWave);
+}
+
+function startVoiceTrackAnimation() {
+  if (voiceFrame) {
+    window.cancelAnimationFrame(voiceFrame);
+    voiceFrame = null;
+  }
+  voiceStartedAt = Date.now();
+  voiceLevels.length = 0;
+  const time = document.getElementById('voice-time');
+  if (time) time.textContent = '0:00';
+  for (const bar of voiceBars) bar.style.transform = 'scaleY(0.16)';
+  setVoiceTrackVisible(true);
+  if (typeof window.requestAnimationFrame === 'function') {
+    voiceFrame = window.requestAnimationFrame(updateVoiceWave);
+  }
+}
+
+function stopVoiceTrackAnimation() {
+  if (voiceFrame) {
+    window.cancelAnimationFrame(voiceFrame);
+    voiceFrame = null;
+  }
+  setVoiceTrackVisible(false);
+}
+
 function updateVoiceButton() {
   const button = document.getElementById('chat-voice');
   if (!button) return;
   button.disabled = voiceStarting || voiceTranscribing;
   button.classList.toggle('is-recording', !!voiceRecorder);
+  button.classList.toggle('is-busy', voiceStarting || voiceTranscribing);
   button.setAttribute('aria-pressed', voiceRecorder ? 'true' : 'false');
-  if (voiceStarting) button.textContent = 'Включаю…';
-  else if (voiceTranscribing) button.textContent = 'Распознаю…';
-  else if (voiceRecorder) button.textContent = 'Остановить';
-  else button.textContent = '🎤 Голос';
+  let label = 'Голосовой ввод';
+  let tip = 'Голосовой ввод: записать речь и распознать её в текст';
+  if (voiceStarting) {
+    label = 'Включаю микрофон…';
+    tip = label;
+  } else if (voiceTranscribing) {
+    label = 'Распознаю речь…';
+    tip = label;
+  } else if (voiceRecorder) {
+    label = 'Остановить запись';
+    tip = 'Остановить запись и распознать речь';
+  }
+  button.setAttribute('aria-label', label);
+  button.title = tip;
+
+  const send = document.getElementById('chat-send');
+  if (send) send.disabled = voiceStarting || !!voiceRecorder || voiceTranscribing;
 }
 
 function voiceErrorMessage(err) {
@@ -428,7 +516,8 @@ async function startVoiceRecording() {
     voiceStarting = false;
     voiceRecorder = recorder;
     updateVoiceButton();
-    setVoiceStatus('Идёт запись. Говорите и нажмите «Остановить».', 'is-recording');
+    startVoiceTrackAnimation();
+    setVoiceStatus('Идёт запись. Говорите, а когда закончите — нажмите «Остановить».', 'is-recording');
     clearTimeout(voiceTimer);
     voiceTimer = setTimeout(() => {
       voiceTimer = null;
@@ -448,6 +537,7 @@ async function stopVoiceRecording() {
 
   const recorder = voiceRecorder;
   voiceRecorder = null;
+  stopVoiceTrackAnimation();
   let recorded = null;
   try {
     recorded = recorder.stop();
@@ -463,7 +553,7 @@ async function stopVoiceRecording() {
 
   voiceTranscribing = true;
   updateVoiceButton();
-  setVoiceStatus('Распознаю речь… При первом запуске скачивается модель (~76 МБ), это может занять до минуты.', '');
+  setVoiceStatus('Распознаю речь… При первом запуске скачивается модель (~250 МБ), это может занять пару минут.', '');
 
   try {
     const result = await window.keeper.transcribeVoice(recorded.pcm16Base64, recorded.sampleRate);
@@ -495,13 +585,30 @@ async function stopVoiceRecording() {
 }
 
 function wireVoice() {
+  const wave = document.getElementById('voice-wave');
+  if (wave && !wave.children.length) {
+    for (let i = 0; i < VOICE_BAR_COUNT; i += 1) {
+      wave.appendChild(document.createElement('span'));
+    }
+  }
+  voiceBars = wave ? Array.from(wave.children) : [];
+  setVoiceTrackVisible(false);
+
+  const stopButton = document.getElementById('voice-stop');
+  if (stopButton) {
+    stopButton.addEventListener('click', () => {
+      if (voiceRecorder) stopVoiceRecording();
+    });
+  }
+
   const button = document.getElementById('chat-voice');
   if (!button) return;
   if (!window.keeper || typeof window.keeper.transcribeVoice !== 'function' ||
       typeof window.KeeperVoice === 'undefined') {
-    button.disabled = true;
-    button.title = 'Голосовой ввод работает только в приложении.';
     updateVoiceButton();
+    button.disabled = true;
+    button.setAttribute('aria-label', 'Голосовой ввод недоступен');
+    button.title = 'Голосовой ввод работает только в приложении.';
     return;
   }
 
@@ -514,6 +621,10 @@ function wireVoice() {
   window.addEventListener('beforeunload', () => {
     clearTimeout(voiceTimer);
     voiceTimer = null;
+    if (voiceFrame) {
+      window.cancelAnimationFrame(voiceFrame);
+      voiceFrame = null;
+    }
     if (voiceRecorder) {
       try { voiceRecorder.cancel(); } catch (err) { /* окно уже закрывается */ }
       voiceRecorder = null;

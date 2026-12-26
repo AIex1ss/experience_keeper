@@ -86,8 +86,10 @@
     const AudioCtor = window.AudioContext || window.webkitAudioContext;
     let ctx = null;
     let source = null;
+    let analyser = null;
     let processor = null;
     let sink = null;
+    let levelBuffer = null;
 
     try {
       if (!AudioCtor) throw new Error('Нет доступа к аудио.');
@@ -103,7 +105,12 @@
       }
 
       source = ctx.createMediaStreamSource(stream);
-      processor = ctx.createScriptProcessor(4096, 1, 1);
+      analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      analyser.smoothingTimeConstant = 0.6;
+      // Короткий буфер уменьшает потерю последних миллисекунд речи в момент
+      // нажатия «Остановить»: ScriptProcessor отдаёт данные только целыми буферами.
+      processor = ctx.createScriptProcessor(512, 1, 1);
       sink = ctx.createGain();
       sink.gain.value = 0; // звук с микрофона не выводим в динамики
 
@@ -121,12 +128,14 @@
         totalLength += copy.length;
       };
 
+      source.connect(analyser);
       source.connect(processor);
       processor.connect(sink);
       sink.connect(ctx.destination);
 
       function cleanup() {
         try { processor.onaudioprocess = null; } catch (ignored) { /* уже нет */ }
+        try { analyser.disconnect(); } catch (ignored) { /* уже нет */ }
         try { source.disconnect(); } catch (ignored) { /* уже нет */ }
         try { processor.disconnect(); } catch (ignored) { /* уже нет */ }
         try { sink.disconnect(); } catch (ignored) { /* уже нет */ }
@@ -138,6 +147,22 @@
 
       return {
         sampleRate: TARGET_RATE,
+        // Текущая громкость для живой дорожки в окне (RMS, 0..1).
+        getLevel() {
+          if (!active || !analyser) return 0;
+          try {
+            if (!levelBuffer) levelBuffer = new Float32Array(analyser.fftSize);
+            analyser.getFloatTimeDomainData(levelBuffer);
+            let sum = 0;
+            for (let i = 0; i < levelBuffer.length; i += 1) {
+              const value = levelBuffer[i];
+              sum += value * value;
+            }
+            return Math.sqrt(sum / levelBuffer.length);
+          } catch (ignored) {
+            return 0;
+          }
+        },
         stop() {
           if (!active) return null;
           active = false;
