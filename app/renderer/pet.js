@@ -22,6 +22,16 @@ const bubbleError = document.getElementById('bubble-error');
 const input = document.getElementById('bubble-input');
 const form = document.getElementById('bubble-form');
 const sendButton = document.getElementById('bubble-send');
+const petBuiltin = document.getElementById('pet-builtin');
+const petGradTop = document.getElementById('pet-grad-top');
+const petGradBottom = document.getElementById('pet-grad-bottom');
+const PET_IMG = {
+  base: document.getElementById('pet-img-base'),
+  idle: document.getElementById('pet-img-idle'),
+  blink: document.getElementById('pet-img-blink'),
+  walk: document.getElementById('pet-img-walk'),
+  sit: document.getElementById('pet-img-sit')
+};
 
 // Сколько стоим, прежде чем сесть, и сколько сообщений показывать в пузыре.
 const SIT_AFTER_MS = 6000;
@@ -31,11 +41,19 @@ let data = null;
 let bubbleOpen = false;
 let pointerInside = false;
 let moving = false;
+let sitting = false;
 let sending = false;
 let sitTimer = null;
 let waitingReply = false;
 let bubbleNotice = '';
 let bubbleNoticeError = false;
+// Свой питомец: текущая карточка, ассеты действий и какую картинку видно.
+let currentPet = null;
+let currentSlots = {};
+let activePetAction = '';
+let blinkTick = null;
+let blinkOffTimer = null;
+let blinkOn = false;
 // Последнее известное положение курсора в окне. Нужно, чтобы после закрытия
 // пузыря знать, где курсор на самом деле, а не где он был при открытии.
 let lastX = -1;
@@ -66,7 +84,9 @@ function el(tag, className, text) {
 }
 
 function setSitting(on) {
-  petEl.classList.toggle('is-sitting', on);
+  sitting = !!on;
+  petEl.classList.toggle('is-sitting', sitting);
+  refreshPetSprite();
 }
 
 // Отметить активность: питомец встаёт, таймер посадки начинается заново.
@@ -165,6 +185,7 @@ function setWalking(on) {
   } else {
     touch();
   }
+  refreshPetSprite();
 }
 
 // Остановить локальный шаг. sendPosition — сообщить главному точную точку,
@@ -292,10 +313,130 @@ function applyTheme() {
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
 }
 
+// Какую картинку показывать у своего питомца прямо сейчас. Нет отдельного
+// ассета для действия — остаётся основной вид.
+function desiredPetAction() {
+  const has = (key) => !!(currentSlots && typeof currentSlots[key] === 'string' && currentSlots[key]);
+  const custom = !!(currentPet && currentPet.custom && has('base'));
+  if (!custom) return 'builtin';
+  if (dragging) return 'base';
+  if (sitting) return has('sit') ? 'sit' : 'base';
+  if (moving) return has('walk') ? 'walk' : 'base';
+  if (blinkOn && has('blink')) return 'blink';
+  if (has('idle')) return 'idle';
+  return 'base';
+}
+
+function showPetLayer(action) {
+  if (action === activePetAction) return;
+  activePetAction = action;
+  const custom = action !== 'builtin';
+  if (petBuiltin) petBuiltin.hidden = custom;
+  for (const key of Object.keys(PET_IMG)) {
+    const img = PET_IMG[key];
+    if (!img) continue;
+    img.hidden = !(custom && key === action);
+  }
+  petEl.classList.toggle('is-idle', custom && (action === 'idle' || action === 'blink'));
+}
+
+function refreshPetSprite() {
+  showPetLayer(desiredPetAction());
+}
+
+function clearBlinkLoops() {
+  if (blinkTick) {
+    clearInterval(blinkTick);
+    blinkTick = null;
+  }
+  if (blinkOffTimer) {
+    clearTimeout(blinkOffTimer);
+    blinkOffTimer = null;
+  }
+  blinkOn = false;
+}
+
+function applyPetSkin() {
+  clearBlinkLoops();
+  activePetAction = '';
+  const slots = currentSlots || {};
+  const has = (key) => typeof slots[key] === 'string' && slots[key].length > 0;
+  const custom = !!(currentPet && currentPet.custom && has('base'));
+
+  if (petGradTop && petGradBottom && currentPet) {
+    if (typeof currentPet.colorTop === 'string') petGradTop.setAttribute('stop-color', currentPet.colorTop);
+    if (typeof currentPet.colorBottom === 'string') petGradBottom.setAttribute('stop-color', currentPet.colorBottom);
+  }
+
+  for (const key of Object.keys(PET_IMG)) {
+    const img = PET_IMG[key];
+    if (!img) continue;
+    const url = custom && has(key) ? slots[key] : '';
+    if (url) {
+      if (img.dataset.src !== url) {
+        img.dataset.src = url;
+        img.src = url;
+      }
+    } else {
+      img.removeAttribute('src');
+      delete img.dataset.src;
+    }
+    img.hidden = true;
+  }
+
+  petEl.classList.toggle('custom-pet', custom);
+  for (const name of ['idle', 'blink', 'walk', 'sit']) {
+    petEl.classList.toggle('has-' + name, custom && has(name));
+  }
+  if (petBuiltin) {
+    petBuiltin.hidden = custom;
+    if (currentPet && currentPet.name) petBuiltin.setAttribute('aria-label', currentPet.name);
+  }
+
+  if (custom && has('blink')) {
+    blinkTick = setInterval(() => {
+      if (!custom || moving || sitting || dragging || !has('blink')) return;
+      blinkOn = true;
+      refreshPetSprite();
+      if (blinkOffTimer) clearTimeout(blinkOffTimer);
+      blinkOffTimer = setTimeout(() => {
+        blinkOffTimer = null;
+        blinkOn = false;
+        refreshPetSprite();
+      }, 650);
+    }, 5000);
+  }
+  refreshPetSprite();
+}
+
+// Номер последней загрузки: если данные поменялись ещё раз, пока читались
+// картинки, старый ответ не должен перетереть новый питомец и его ассеты.
+let petLoadSeq = 0;
+
+async function loadCurrentPet() {
+  const seq = ++petLoadSeq;
+  const pets = data && Array.isArray(data.pets) ? data.pets : [];
+  const pet = pets.find((item) => item && item.current) || pets[0] || null;
+  let slots = {};
+  if (pet && pet.custom && window.keeper && typeof window.keeper.petLoadAssets === 'function') {
+    try {
+      const result = await window.keeper.petLoadAssets(pet.id);
+      if (result && result.ok && result.slots) slots = result.slots;
+    } catch (err) {
+      slots = {};
+    }
+  }
+  if (seq !== petLoadSeq) return;
+  currentPet = pet;
+  currentSlots = slots || {};
+  applyPetSkin();
+}
+
 async function loadData() {
   if (!window.keeper) return;
   data = await window.keeper.load();
   applyTheme();
+  await loadCurrentPet();
 }
 
 function renderBubble() {
@@ -533,6 +674,7 @@ function startDrag() {
   setSitting(false);
   clearTimeout(sitTimer);
   petEl.classList.add('is-dragging');
+  refreshPetSprite();
   updateHit();
   // Сначала сообщаем главному процессу, что тащим, и точку, где питомец
   // сейчас виден: во время шага главный мог ещё не получить свежую позицию.
@@ -553,6 +695,7 @@ function endPress(screenX, screenY) {
 
   dragging = false;
   petEl.classList.remove('is-dragging');
+  refreshPetSprite();
   suppressClick = true; // click придёт сразу после pointerup
   // Координаты отпускания нужны главному, чтобы разослать подложкам, где
   // теперь курсор: после рывка на другой монитор перетаскивали одну подложку,
@@ -569,6 +712,7 @@ function cancelLocalDrag() {
   if (dragging) {
     dragging = false;
     petEl.classList.remove('is-dragging');
+    refreshPetSprite();
     suppressClick = true;
   }
   updateHit(true);

@@ -41,10 +41,32 @@ html, body {
   animation: breathe 3.2s ease-in-out infinite;
 }
 
+.pet-art {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.pet-art [hidden] {
+  display: none;
+}
+
 .pet svg {
   width: 100%;
   height: 100%;
   display: block;
+  filter: drop-shadow(0 8px 14px rgba(30, 40, 35, .18));
+}
+
+.pet-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-drag: none;
   filter: drop-shadow(0 8px 14px rgba(30, 40, 35, .18));
 }
 
@@ -114,6 +136,20 @@ html, body {
 .pet.is-sitting .eye {
   animation: none;
   transform: scaleY(.35);
+}
+
+/* У своего питомца действие рисует отдельный ассет — встроенные наклоны
+   и приседания не нужны, иначе картинка двигалась бы дважды. */
+.pet.has-walk.is-walking .pet-body {
+  animation: none;
+}
+
+.pet.has-sit.is-sitting .pet-body {
+  transform: none;
+}
+
+.pet.is-idle .pet-breathe {
+  animation: none;
 }
 
 /* ===== пузырь мини-чата ===== */

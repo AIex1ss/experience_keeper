@@ -1797,6 +1797,719 @@ async function runPetTest({ app, store, getMain, getPetWindows, petState, syncPe
   }
 }
 
+// Запуск: electron . --pets-test --user-data-dir=<свежая папка>
+// Проверка своих питомцев: кнопки в «Питомцах», создание по одному ассету
+// на действие, загрузка набора из папки, показ на экране и на столе,
+// переключение, удаление в два клика и сохранность чужих файлов.
+async function runPetsTest({ mainWindow, app, store, getPetWindows }) {
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const fs = require('fs');
+  const path = require('path');
+  const os = require('os');
+  const zlib = require('zlib');
+
+  const dataFile = store.file();
+  const petsRoot = path.join(app.getPath('userData'), 'pets');
+  const fileSnapshot = new Map();
+  for (const file of [dataFile, dataFile + '.tmp']) {
+    fileSnapshot.set(file, fs.existsSync(file) ? fs.readFileSync(file) : null);
+  }
+  const petsRootExisted = fs.existsSync(petsRoot);
+  const beforeDirs = new Set(petsRootExisted ? fs.readdirSync(petsRoot) : []);
+  const envKeys = [
+    'KEEPER_PET_TEST_ASSET',
+    'KEEPER_PET_TEST_ASSET_BASE',
+    'KEEPER_PET_TEST_ASSET_IDLE',
+    'KEEPER_PET_TEST_ASSET_BLINK',
+    'KEEPER_PET_TEST_ASSET_WALK',
+    'KEEPER_PET_TEST_ASSET_SIT',
+    'KEEPER_PET_TEST_SET_DIR'
+  ];
+  const prevEnv = new Map();
+  for (const key of envKeys) {
+    prevEnv.set(key, Object.prototype.hasOwnProperty.call(process.env, key) ? process.env[key] : null);
+  }
+
+  const checks = [];
+  const check = (name, ok, extra) => checks.push({ name: name, ok: !!ok, extra: extra });
+  const waitFor = async (predicate, timeout) => {
+    const end = Date.now() + (timeout || 8000);
+    while (Date.now() < end) {
+      let value = false;
+      try {
+        value = await predicate();
+      } catch (err) {
+        value = false;
+      }
+      if (value) return true;
+      await wait(100);
+    }
+    return false;
+  };
+
+  const mainJs = (code) => mainWindow.webContents.executeJavaScript(code);
+  const petEntry = () => {
+    const list = getPetWindows() || [];
+    return list.find((entry) => entry && entry.win && !entry.win.isDestroyed()) || null;
+  };
+  const petJs = (code) => {
+    const entry = petEntry();
+    if (!entry) return Promise.reject(new Error('нет окна питомца'));
+    return entry.win.webContents.executeJavaScript(code);
+  };
+  const clickInCard = (name, selector) => mainJs(`(() => {
+    const cards = Array.from(document.querySelectorAll('#pets-grid .pet-card'));
+    const card = cards.find((item) => {
+      const label = item.querySelector('.pet-card-name');
+      return label && label.textContent === ${JSON.stringify(name)};
+    });
+    if (!card) return false;
+    const button = card.querySelector(${JSON.stringify(selector)});
+    if (!button) return false;
+    button.click();
+    return true;
+  })()`);
+
+  // Маленькая картинка питомца для проверки: PNG собираем сами, чтобы
+  // превью в проверочных снимках было видно, а не прозрачный один пиксель.
+  const crcTable = new Uint32Array(256);
+  for (let n = 0; n < 256; n += 1) {
+    let c = n;
+    for (let k = 0; k < 8; k += 1) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    crcTable[n] = c >>> 0;
+  }
+  const crc32 = (buffer) => {
+    let c = 0xffffffff;
+    for (let i = 0; i < buffer.length; i += 1) c = crcTable[(c ^ buffer[i]) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const pngChunk = (type, data) => {
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(data.length, 0);
+    const kind = Buffer.from(type, 'ascii');
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(Buffer.concat([kind, data])), 0);
+    return Buffer.concat([length, kind, data, crc]);
+  };
+  const makePetPng = (size, top, bottom) => {
+    const stride = size * 4 + 1;
+    const raw = Buffer.alloc(stride * size);
+    for (let y = 0; y < size; y += 1) {
+      const row = y * stride;
+      raw[row] = 0;
+      for (let x = 0; x < size; x += 1) {
+        const nx = ((x + 0.5) / size) * 2 - 1;
+        const ny = ((y + 0.5) / size) * 2 - 1;
+        const off = row + 1 + x * 4;
+        const dist = Math.sqrt(nx * nx / 0.56 + (ny - 0.04) * (ny - 0.04) / 0.54);
+        if (dist > 1.08) continue;
+        if (dist > 1.01) {
+          const edge = Math.min(255, Math.round(255 * (1.08 - dist) / 0.07));
+          raw[off] = 48; raw[off + 1] = 58; raw[off + 2] = 50; raw[off + 3] = edge;
+          continue;
+        }
+        const t = Math.min(1, Math.max(0, (ny + 1) / 2));
+        let r = Math.round(top[0] + (bottom[0] - top[0]) * t);
+        let g = Math.round(top[1] + (bottom[1] - top[1]) * t);
+        let b = Math.round(top[2] + (bottom[2] - top[2]) * t);
+        if (dist > 0.97) { r -= 48; g -= 48; b -= 44; }
+        if (Math.abs(nx) < 0.35 && ny > 0.1 && ny < 0.48 && dist < 0.8) {
+          r = Math.min(255, r + 25); g = Math.min(255, g + 25); b = Math.min(255, b + 22);
+        }
+        const eyeL = Math.hypot(nx + 0.25, ny + 0.06);
+        const eyeR = Math.hypot(nx - 0.25, ny + 0.06);
+        if (eyeL < 0.085 || eyeR < 0.085) { r = 28; g = 38; b = 34; }
+        if (Math.hypot(nx + 0.23, ny + 0.085) < 0.028 || Math.hypot(nx - 0.27, ny + 0.085) < 0.028) {
+          r = 255; g = 255; b = 255;
+        }
+        if (Math.hypot((nx + 0.47) / 0.13, (ny - 0.19) / 0.075) < 1 ||
+            Math.hypot((nx - 0.47) / 0.13, (ny - 0.19) / 0.075) < 1) {
+          r = Math.min(255, r + 55); g = Math.max(0, g - 10); b = Math.max(0, b - 5);
+        }
+        if (Math.abs(nx) < 0.14 && Math.abs(ny - 0.22 - nx * nx * 0.9) < 0.025) { r = 45; g = 55; b = 48; }
+        const alpha = dist > 1.02 ? Math.round(255 * (1.08 - dist) / 0.06) : 255;
+        raw[off] = r;
+        raw[off + 1] = g;
+        raw[off + 2] = b;
+        raw[off + 3] = Math.max(0, Math.min(255, alpha));
+      }
+    }
+    const ihdr = Buffer.alloc(13);
+    ihdr.writeUInt32BE(size, 0);
+    ihdr.writeUInt32BE(size, 4);
+    ihdr[8] = 8;
+    ihdr[9] = 6;
+    const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+    return Buffer.concat([
+      signature,
+      pngChunk('IHDR', ihdr),
+      pngChunk('IDAT', zlib.deflateSync(raw)),
+      pngChunk('IEND', Buffer.alloc(0))
+    ]);
+  };
+
+  const PNG_ONE = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+  const GIF_ONE = Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64');
+  const PNG_DATA_URL = 'data:image/png;base64,' + PNG_ONE.toString('base64');
+  let fixtures = '';
+  let shotDialog = '';
+  let shotCollection = '';
+
+  try {
+    fixtures = fs.mkdtempSync(path.join(os.tmpdir(), 'keeper-pets-test-'));
+    const catTop = [168, 221, 190];
+    const catBottom = [91, 160, 121];
+    const orangeTop = [245, 205, 148];
+    const orangeBottom = [196, 118, 68];
+    const catPng = makePetPng(128, catTop, catBottom);
+    const walkPng = makePetPng(128, [190, 228, 205], [104, 170, 132]);
+    const orangePng = makePetPng(128, orangeTop, orangeBottom);
+    const orangeWalk = makePetPng(128, [248, 220, 176], [205, 132, 78]);
+    const orangeIdle = makePetPng(128, [246, 211, 160], [198, 124, 73]);
+    const orangeSit = makePetPng(128, [240, 198, 138], [187, 111, 62]);
+    const singleBase = path.join(fixtures, 'cat.png');
+    const singleWalk = path.join(fixtures, 'cat-walk.gif');
+    const badFile = path.join(fixtures, 'bad.txt');
+    fs.writeFileSync(singleBase, catPng);
+    fs.writeFileSync(singleWalk, GIF_ONE);
+    fs.writeFileSync(badFile, 'это не картинка');
+
+    const setDir = path.join(fixtures, 'Набор-Барсик');
+    fs.mkdirSync(path.join(setDir, 'sub'), { recursive: true });
+    fs.writeFileSync(path.join(setDir, 'pet.png'), orangePng);
+    fs.writeFileSync(path.join(setDir, 'простой.png'), orangeIdle);
+    fs.writeFileSync(path.join(setDir, 'blink.gif'), GIF_ONE);
+    fs.writeFileSync(path.join(setDir, 'ходьба.png'), orangeWalk);
+    fs.writeFileSync(path.join(setDir, 'sub', 'сидит.png'), orangeSit);
+    fs.writeFileSync(path.join(setDir, 'random.png'), PNG_ONE);
+    fs.writeFileSync(path.join(setDir, 'notes.txt'), 'просто заметка');
+    const emptySet = path.join(fixtures, 'Пустая');
+    fs.mkdirSync(emptySet, { recursive: true });
+    fs.writeFileSync(path.join(emptySet, 'random.png'), PNG_ONE);
+
+    const bootOk = await waitFor(async () => await mainJs(`document.readyState === 'complete' &&
+      typeof DATA !== 'undefined' && typeof refreshCustomAssets === 'function' &&
+      !!document.getElementById('pet-create')`), 8000);
+    check('окно приложения загружено', bootOk);
+    await waitFor(async () => fs.existsSync(dataFile), 5000);
+    await wait(1200);
+    // Снимок данных — уже после стартовых миграций, до правок проверки.
+    for (const file of [dataFile, dataFile + '.tmp']) {
+      fileSnapshot.set(file, fs.existsSync(file) ? fs.readFileSync(file) : null);
+    }
+
+    await mainJs(`document.querySelector('[data-screen="pets"]').click(); true`);
+    const buttons = await mainJs(`(() => {
+      const create = document.getElementById('pet-create');
+      const upload = document.getElementById('pet-upload-set');
+      return {
+        create: create ? create.textContent.trim() : '',
+        upload: upload ? upload.textContent.trim() : '',
+        disabled: !!(create && create.disabled) || !!(upload && upload.disabled),
+        api: !!(window.keeper && typeof window.keeper.petPickAsset === 'function' &&
+          typeof window.keeper.petPickSet === 'function' &&
+          typeof window.keeper.petSaveAssets === 'function' &&
+          typeof window.keeper.petLoadAssets === 'function')
+      };
+    })()`);
+    check('в «Питомцах» есть кнопки создания и загрузки набора',
+      buttons.create === 'Создать своего питомца' &&
+      buttons.upload === 'Загрузить набор питомца' &&
+      !buttons.disabled && buttons.api, buttons);
+
+    const baseline = await mainJs(`({
+      pets: DATA.pets.length,
+      custom: DATA.pets.filter((p) => p && p.custom).length
+    })`);
+
+    // --- 1. Создание по одному ассету на действие ---
+    await mainJs(`document.getElementById('pet-create').click(); true`);
+    await wait(150);
+    const dialogState = await mainJs(`(() => {
+      const dialog = document.getElementById('pet-dialog');
+      const slots = Array.from(document.querySelectorAll('#pet-slots .pet-slot'));
+      return {
+        open: !!(dialog && dialog.open),
+        keys: slots.map((slot) => slot.dataset.slot),
+        names: slots.map((slot) => {
+          const node = slot.querySelector('.pet-slot-name');
+          return node ? node.textContent : '';
+        }),
+        baseRequired: slots.some((slot) => slot.dataset.slot === 'base' && !!slot.querySelector('.pet-slot-required'))
+      };
+    })()`);
+    check('меню создания открывается с пятью действиями',
+      dialogState.open && JSON.stringify(dialogState.keys) === JSON.stringify(['base', 'idle', 'blink', 'walk', 'sit']) &&
+      dialogState.names.every((name, index) => name.indexOf(['Питомец', 'Простой', 'Моргание', 'Ходьба', 'Сидит'][index]) === 0) &&
+      dialogState.baseRequired, dialogState);
+
+    await mainJs(`document.getElementById('pet-dialog-save').click(); true`);
+    await wait(100);
+    let formError = await mainJs(`document.getElementById('pet-form-error').textContent`);
+    const errorVisible = await mainJs(`(() => {
+      const error = document.getElementById('pet-form-error');
+      const dialog = document.getElementById('pet-dialog');
+      if (!error || !dialog) return false;
+      const er = error.getBoundingClientRect();
+      const dr = dialog.getBoundingClientRect();
+      return er.height > 0 && er.top >= dr.top && er.bottom <= dr.bottom;
+    })()`);
+    check('без имени питомец не создаётся, ошибка видна в окне',
+      formError.indexOf('Введите имя') !== -1 && errorVisible &&
+      await mainJs(`DATA.pets.length === ${baseline.pets} && document.getElementById('pet-dialog').open`),
+      { formError, errorVisible });
+
+    await mainJs(`document.getElementById('pet-name-input').value = 'Рыжик';
+      document.getElementById('pet-dialog-save').click(); true`);
+    await wait(100);
+    formError = await mainJs(`document.getElementById('pet-form-error').textContent`);
+    check('без основного ассета питомец не создаётся',
+      formError.indexOf('основной ассет') !== -1 &&
+      await mainJs(`DATA.pets.length === ${baseline.pets} && document.getElementById('pet-dialog').open`),
+      formError);
+
+    process.env.KEEPER_PET_TEST_ASSET_BASE = singleBase;
+    process.env.KEEPER_PET_TEST_ASSET_WALK = singleWalk;
+    process.env.KEEPER_PET_TEST_ASSET_IDLE = badFile;
+
+    await mainJs(`document.querySelector('.pet-slot[data-slot="idle"] .pet-slot-pick').click(); true`);
+    await waitFor(async () => (await mainJs(`document.getElementById('pet-form-error').textContent`)).indexOf('Формат не поддержан') !== -1, 3000);
+    const badPick = await mainJs(`({
+      error: document.getElementById('pet-form-error').textContent,
+      preview: !!document.querySelector('.pet-slot[data-slot="idle"] .pet-slot-preview img'),
+      file: document.querySelector('.pet-slot[data-slot="idle"] .pet-slot-file').textContent
+    })`);
+    check('неподдерживаемый файл отклоняется с понятной ошибкой',
+      badPick.error.indexOf('Формат не поддержан') !== -1 && !badPick.preview && badPick.file === 'Файл не выбран', badPick);
+
+    await mainJs(`document.querySelector('.pet-slot[data-slot="base"] .pet-slot-pick').click(); true`);
+    await waitFor(async () => await mainJs(`(() => {
+      const img = document.querySelector('.pet-slot[data-slot="base"] .pet-slot-preview img');
+      return !!img && img.getAttribute('src').indexOf('data:image/png') === 0 &&
+        document.querySelector('.pet-slot[data-slot="base"] .pet-slot-file').textContent === 'cat.png';
+    })()`), 3000);
+    await mainJs(`document.querySelector('.pet-slot[data-slot="walk"] .pet-slot-pick').click(); true`);
+    await waitFor(async () => await mainJs(`(() => {
+      const img = document.querySelector('.pet-slot[data-slot="walk"] .pet-slot-preview img');
+      return !!img && img.getAttribute('src').indexOf('data:image/gif') === 0 &&
+        document.querySelector('.pet-slot[data-slot="walk"] .pet-slot-file').textContent === 'cat-walk.gif';
+    })()`), 3000);
+    const picked = await mainJs(`({
+      previews: document.querySelectorAll('#pet-slots .pet-slot-preview img').length,
+      error: document.getElementById('pet-form-error').textContent,
+      base: document.querySelector('.pet-slot[data-slot="base"] .pet-slot-file').textContent,
+      walk: document.querySelector('.pet-slot[data-slot="walk"] .pet-slot-file').textContent
+    })`);
+    check('файлы выбираются по одному и показываются в превью',
+      picked.previews === 2 && picked.error === '' && picked.base === 'cat.png' && picked.walk === 'cat-walk.gif', picked);
+
+    const writeShot = async (file) => {
+      mainWindow.show();
+      mainWindow.focus();
+      await mainJs(`new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))`);
+      await wait(450);
+      const image = await mainWindow.webContents.capturePage();
+      fs.writeFileSync(file, image.toPNG());
+    };
+
+    await mainJs(`document.getElementById('pet-dialog-save').click(); true`);
+    const savedSingle = await waitFor(async () => await mainJs(`(() => {
+      const dialog = document.getElementById('pet-dialog');
+      const pet = DATA.pets.find((item) => item && item.current);
+      return !dialog.open && DATA.pets.length === ${baseline.pets + 1} &&
+        !!pet && pet.name === 'Рыжик' && pet.custom === true;
+    })()`), 7000);
+    check('свой питомец сохраняется и становится текущим', savedSingle);
+    const created = await mainJs(`(() => {
+      const pet = DATA.pets.find((item) => item && item.current);
+      if (!pet) return null;
+      const card = Array.from(document.querySelectorAll('#pets-grid .pet-card'))
+        .find((item) => (item.querySelector('.pet-card-name') || {}).textContent === 'Рыжик');
+      const cardImg = card ? card.querySelector('.pet-art-img') : null;
+      const portrait = document.querySelector('#pet-portrait .pet-art-img');
+      return {
+        id: pet.id,
+        name: pet.name,
+        custom: !!pet.custom,
+        assets: pet.assets || {},
+        petName: DATA.pet.name,
+        sidebar: document.getElementById('side-name').textContent,
+        heroName: document.getElementById('pet-name').textContent,
+        cardImg: !!(cardImg && cardImg.getAttribute('src').indexOf('data:image/png') === 0),
+        portraitImg: !!(portrait && portrait.getAttribute('src').indexOf('data:image/png') === 0),
+        note: document.getElementById('pets-action-note').textContent
+      };
+    })()`);
+    check('карточка, портрет и подпись показывают нового питомца',
+      !!created && created.custom && created.petName === 'Рыжик' && created.sidebar === 'Рыжик' &&
+      created.heroName === 'Рыжик' && created.cardImg && created.portraitImg &&
+      created.note.indexOf('создан') !== -1, created);
+
+    const basePath = path.join(petsRoot, created.id, 'base.png');
+    const walkPath = path.join(petsRoot, created.id, 'walk.gif');
+    const baseHead = fs.existsSync(basePath) ? fs.readFileSync(basePath).slice(0, 8).toString('hex') : '';
+    const walkHead = fs.existsSync(walkPath) ? fs.readFileSync(walkPath).slice(0, 6).toString('latin1') : '';
+    check('файлы ассетов лежат в папке данных и совпадают по формату',
+      baseHead === '89504e470d0a1a0a' && (walkHead === 'GIF87a' || walkHead === 'GIF89a'), { baseHead, walkHead });
+
+    const diskAfterSingle = store.load();
+    const diskPet = diskAfterSingle.pets.find((pet) => pet && pet.id === created.id);
+    check('data.json хранит описание и имена файлов, а не сами картинки',
+      !!diskPet && diskPet.custom === true && diskPet.current === true &&
+      diskPet.assets && diskPet.assets.base === 'base.png' && diskPet.assets.walk === 'walk.gif' &&
+      diskAfterSingle.pet.name === 'Рыжик' && JSON.stringify(diskAfterSingle).indexOf('data:image') === -1,
+      diskPet);
+
+    const overlayOn = await waitFor(async () => await petJs(`(() => {
+      const pet = document.getElementById('pet');
+      const base = document.getElementById('pet-img-base');
+      return !!(pet && pet.classList.contains('custom-pet') && base &&
+        (base.getAttribute('src') || '').indexOf('data:image/png') === 0 &&
+        document.getElementById('pet-builtin').hidden);
+    })()`), 6000);
+    const overlay = await petJs(`(() => {
+      const pet = document.getElementById('pet');
+      const visible = Array.from(document.querySelectorAll('.pet-img')).find((img) => !img.hidden);
+      const base = document.getElementById('pet-img-base');
+      const walk = document.getElementById('pet-img-walk');
+      return {
+        custom: pet.classList.contains('custom-pet'),
+        hasWalk: pet.classList.contains('has-walk'),
+        active: visible ? visible.id : null,
+        builtinHidden: document.getElementById('pet-builtin').hidden,
+        baseSrc: (base.getAttribute('src') || '').slice(0, 22),
+        walkSrc: (walk.getAttribute('src') || '').slice(0, 22),
+        bubbleName: document.getElementById('bubble-name').textContent
+      };
+    })()`);
+    check('питомец на столе показывает свой ассет вместо встроенного',
+      overlayOn && overlay.custom && overlay.builtinHidden && overlay.hasWalk &&
+      overlay.baseSrc.indexOf('data:image/png') === 0 && overlay.walkSrc.indexOf('data:image/gif') === 0 &&
+      (overlay.active === 'pet-img-base' || overlay.active === 'pet-img-walk') &&
+      overlay.bubbleName.indexOf('Рыжик') === 0, overlay);
+
+    const walked = await waitFor(async () => await petJs(`document.getElementById('pet').classList.contains('is-walking')`), 16000);
+    let walkView = null;
+    if (walked) {
+      walkView = await petJs(`(() => {
+        const pet = document.getElementById('pet');
+        const visible = Array.from(document.querySelectorAll('.pet-img')).find((img) => !img.hidden);
+        return { walking: pet.classList.contains('is-walking'), active: visible ? visible.id : null };
+      })()`);
+    }
+    check('во время ходьбы виден ассет ходьбы',
+      !!(walked && walkView && walkView.walking && walkView.active === 'pet-img-walk'),
+      walkView || { walked: false });
+
+    // --- 2. Загрузка набора из папки ---
+    process.env.KEEPER_PET_TEST_SET_DIR = emptySet;
+    await mainJs(`document.getElementById('pet-upload-set').click(); true`);
+    const emptyNoted = await waitFor(async () => await mainJs(`(() => {
+      const note = document.getElementById('pets-action-note');
+      return note.classList.contains('is-error') && note.textContent.indexOf('не нашлось') !== -1;
+    })()`), 4000);
+    const emptyFolderState = await mainJs(`({
+      note: document.getElementById('pets-action-note').textContent,
+      dialogOpen: document.getElementById('pet-dialog').open
+    })`);
+    check('папка без подходящих имён объясняет, как назвать файлы',
+      emptyNoted && !emptyFolderState.dialogOpen, emptyFolderState);
+
+    process.env.KEEPER_PET_TEST_SET_DIR = setDir;
+    await mainJs(`document.getElementById('pet-upload-set').click(); true`);
+    const setDialog = await waitFor(async () => await mainJs(`(() => {
+      const dialog = document.getElementById('pet-dialog');
+      return !!(dialog && dialog.open &&
+        document.getElementById('pet-name-input').value === 'Набор Барсик' &&
+        document.querySelectorAll('#pet-slots .pet-slot-preview img').length === 5);
+    })()`), 5000);
+    const setState = await mainJs(`({
+      name: document.getElementById('pet-name-input').value,
+      previews: document.querySelectorAll('#pet-slots .pet-slot-preview img').length,
+      files: Array.from(document.querySelectorAll('#pet-slots .pet-slot')).map((slot) =>
+        slot.querySelector('.pet-slot-file').textContent),
+      note: document.getElementById('pet-import-note').textContent
+    })`);
+    check('набор из папки раскладывается по всем действиям за один раз',
+      setDialog && setState.previews === 5 &&
+      ['pet.png', 'простой.png', 'blink.gif', 'ходьба.png', 'сидит.png'].every((file) => setState.files.indexOf(file) !== -1) &&
+      setState.note.indexOf('Из папки загружено') !== -1 && setState.note.indexOf('random.png') !== -1, setState);
+
+    shotDialog = path.join(os.tmpdir(), 'keeper_pets_dialog.png');
+    await writeShot(shotDialog);
+
+    await mainJs(`document.getElementById('pet-name-input').value = 'Барсик';
+      document.getElementById('pet-dialog-save').click(); true`);
+    const savedSet = await waitFor(async () => await mainJs(`(() => {
+      const dialog = document.getElementById('pet-dialog');
+      const pet = DATA.pets.find((item) => item && item.current);
+      return !dialog.open && DATA.pets.length === ${baseline.pets + 2} &&
+        !!pet && pet.name === 'Барсик' && pet.custom === true &&
+        DATA.pet.name === 'Барсик' && document.getElementById('side-name').textContent === 'Барсик';
+    })()`), 7000);
+    const savedSetState = await mainJs(`({
+      petName: DATA.pet.name,
+      sidebar: document.getElementById('side-name').textContent,
+      diskPetName: null
+    })`);
+    check('набор из папки сохраняется одним питомцем', savedSet, savedSetState);
+    const created2 = await mainJs(`(() => {
+      const pet = DATA.pets.find((item) => item && item.current);
+      return pet ? { id: pet.id, name: pet.name, assets: pet.assets || {} } : null;
+    })()`);
+    const barDir = created2 ? path.join(petsRoot, created2.id) : '';
+    const expectedFiles = { base: 'base.png', idle: 'idle.png', blink: 'blink.gif', walk: 'walk.png', sit: 'sit.png' };
+    check('у набора сохранились все пять файлов действий',
+      !!created2 && created2.name === 'Барсик' &&
+      Object.keys(expectedFiles).every((slot) =>
+        created2.assets[slot] === expectedFiles[slot] &&
+        fs.existsSync(path.join(barDir, expectedFiles[slot]))),
+      created2);
+
+    const folderOverlay = await waitFor(async () => await petJs(`(() => {
+      const pet = document.getElementById('pet');
+      const srcs = ['base', 'idle', 'blink', 'walk', 'sit'].map((key) => {
+        const img = document.getElementById('pet-img-' + key);
+        return img ? img.getAttribute('src') || '' : '';
+      });
+      return pet.classList.contains('custom-pet') && pet.classList.contains('has-idle') &&
+        pet.classList.contains('has-blink') && pet.classList.contains('has-walk') &&
+        pet.classList.contains('has-sit') && srcs.every((src) => src.indexOf('data:image/') === 0) &&
+        document.getElementById('bubble-name').textContent.indexOf('Барсик') === 0;
+    })()`), 6000);
+    const folderSkin = await petJs(`(() => {
+      const pet = document.getElementById('pet');
+      return {
+        classes: pet.className,
+        bubbleName: document.getElementById('bubble-name').textContent,
+        srcs: Object.fromEntries(['base', 'idle', 'blink', 'walk', 'sit'].map((key) => [
+          key, (document.getElementById('pet-img-' + key).getAttribute('src') || '').slice(0, 22)
+        ]))
+      };
+    })()`);
+    check('на столе у набора доступны все пять действий', folderOverlay, folderSkin);
+
+    const actionViews = await petJs(`(() => {
+      const visible = () => {
+        const image = Array.from(document.querySelectorAll('.pet-img')).find((img) => !img.hidden);
+        return image ? image.id : null;
+      };
+      setWalking(false);
+      setSitting(true);
+      const sit = visible();
+      setSitting(false);
+      blinkOn = false;
+      refreshPetSprite();
+      const idle = visible();
+      blinkOn = true;
+      refreshPetSprite();
+      const blink = visible();
+      blinkOn = false;
+      refreshPetSprite();
+      const afterBlink = visible();
+      return { sit: sit, idle: idle, blink: blink, afterBlink: afterBlink };
+    })()`);
+    check('действия «Сидит», «Простой» и «Моргание» выбираются по состоянию',
+      actionViews.sit === 'pet-img-sit' && actionViews.idle === 'pet-img-idle' &&
+      actionViews.blink === 'pet-img-blink' && actionViews.afterBlink === 'pet-img-idle', actionViews);
+
+    await mainJs(`(async () => { await reloadData(); return true; })()`);
+    await wait(300);
+    const reloaded = await mainJs(`(() => {
+      const pet = currentPet();
+      const slots = petAssetCache.get(pet && pet.id) || {};
+      const card = Array.from(document.querySelectorAll('#pets-grid .pet-card'))
+        .find((item) => (item.querySelector('.pet-card-name') || {}).textContent === 'Барсик');
+      const img = card ? card.querySelector('.pet-art-img') : null;
+      return {
+        name: pet && pet.name,
+        petName: DATA.pet.name,
+        sidebar: document.getElementById('side-name').textContent,
+        base: !!slots.base,
+        walk: !!slots.walk,
+        sit: !!slots.sit,
+        cardImg: !!(img && (img.getAttribute('src') || '').indexOf('data:image/png') === 0)
+      };
+    })()`);
+    const diskAfterSet = store.load();
+    check('после перечитывания с диска ассеты и имя остаются на месте',
+      reloaded.name === 'Барсик' && reloaded.petName === 'Барсик' && reloaded.sidebar === 'Барсик' &&
+      reloaded.base && reloaded.walk && reloaded.sit && reloaded.cardImg &&
+      diskAfterSet.pet.name === 'Барсик', { reloaded: reloaded, diskPetName: diskAfterSet.pet && diskAfterSet.pet.name });
+
+    shotCollection = path.join(os.tmpdir(), 'keeper_pets_collection.png');
+    await writeShot(shotCollection);
+
+    // --- 3. Переключение и удаление ---
+    const clickedRyzhik = await clickInCard('Рыжик', '.pet-choose');
+    const switchedToRyzhik = await waitFor(async () => await mainJs(`(() => {
+      const pet = DATA.pets.find((item) => item && item.current);
+      return !!(pet && pet.name === 'Рыжик' && DATA.pet.name === 'Рыжик');
+    })()`), 5000);
+    const switchOverlay = await waitFor(async () =>
+      (await petJs(`document.getElementById('bubble-name').textContent`)).indexOf('Рыжик') === 0, 5000);
+    const switchState = await mainJs(`({
+      current: (DATA.pets.find((item) => item && item.current) || {}).name,
+      petName: DATA.pet.name,
+      sidebar: document.getElementById('side-name').textContent
+    })`);
+    check('можно выбрать текущим другого своего питомца',
+      clickedRyzhik && switchedToRyzhik && switchOverlay &&
+      switchState.current === 'Рыжик' && switchState.petName === 'Рыжик' &&
+      switchState.sidebar === 'Рыжик', switchState);
+
+    await clickInCard('Барсик', '.pet-choose');
+    const backToBarsik = await waitFor(async () => await mainJs(`(() => {
+      const pet = DATA.pets.find((item) => item && item.current);
+      return !!(pet && pet.name === 'Барсик' && DATA.pet.name === 'Барсик');
+    })()`), 5000);
+    check('возврат к питомцу из набора работает', backToBarsik);
+
+    const deleteArmed = await clickInCard('Барсик', '.pet-delete');
+    const armedSeen = await waitFor(async () => await mainJs(`(() => {
+      const card = Array.from(document.querySelectorAll('#pets-grid .pet-card'))
+        .find((item) => (item.querySelector('.pet-card-name') || {}).textContent === 'Барсик');
+      const button = card ? card.querySelector('.pet-delete') : null;
+      return !!(button && button.textContent === 'Точно удалить?' && button.classList.contains('armed'));
+    })()`), 3000);
+    check('первое нажатие «Удалить» только просит подтверждение',
+      deleteArmed && armedSeen && fs.existsSync(barDir) &&
+      await mainJs(`DATA.pets.some((pet) => pet && pet.id === ${JSON.stringify(created2.id)})`));
+
+    await clickInCard('Барсик', '.pet-delete');
+    const deletedCurrent = await waitFor(async () => await mainJs(`(() => {
+      const current = DATA.pets.find((item) => item && item.current);
+      return !DATA.pets.some((item) => item && item.id === ${JSON.stringify(created2.id)}) &&
+        !!current && current.id === 'tim' && DATA.pet.name === 'Тим';
+    })()`), 6000);
+    await waitFor(async () => !fs.existsSync(barDir), 4000);
+    const deleteDisk = store.load();
+    const deleteState = await mainJs(`({
+      pets: DATA.pets.length,
+      custom: DATA.pets.filter((item) => item && item.custom).length,
+      current: (DATA.pets.find((item) => item && item.current) || {}).id,
+      note: document.getElementById('pets-action-note').textContent
+    })`);
+    check('удаление текущего питомца убирает его из данных и файлов',
+      deletedCurrent && !fs.existsSync(barDir) &&
+      !deleteDisk.pets.some((item) => item && item.id === created2.id) &&
+      deleteDisk.pet.name === 'Тим' && deleteState.current === 'tim' &&
+      deleteState.pets === baseline.pets + 1 && deleteState.note.indexOf('удалён') !== -1,
+      deleteState);
+
+    const overlayBack = await waitFor(async () => await petJs(`(() => {
+      const pet = document.getElementById('pet');
+      return !pet.classList.contains('custom-pet') &&
+        !document.getElementById('pet-builtin').hidden &&
+        Array.from(document.querySelectorAll('.pet-img')).every((img) => img.hidden);
+    })()`), 5000);
+    const overlayBackState = await petJs(`({
+      custom: document.getElementById('pet').classList.contains('custom-pet'),
+      builtinHidden: document.getElementById('pet-builtin').hidden,
+      baseSrc: document.getElementById('pet-img-base').getAttribute('src') || '',
+      bubbleName: document.getElementById('bubble-name').textContent
+    })`);
+    check('после удаления на столе снова встроенный питомец',
+      overlayBack && !overlayBackState.custom && !overlayBackState.builtinHidden &&
+      overlayBackState.baseSrc === '' && overlayBackState.bubbleName.indexOf('Тим') === 0, overlayBackState);
+
+    const ryzhikDir = path.join(petsRoot, created.id);
+    await clickInCard('Рыжик', '.pet-delete');
+    await waitFor(async () => await mainJs(`(() => {
+      const card = Array.from(document.querySelectorAll('#pets-grid .pet-card'))
+        .find((item) => (item.querySelector('.pet-card-name') || {}).textContent === 'Рыжик');
+      const button = card ? card.querySelector('.pet-delete') : null;
+      return !!(button && button.textContent === 'Точно удалить?');
+    })()`), 3000);
+    await clickInCard('Рыжик', '.pet-delete');
+    const deletedSecond = await waitFor(async () => await mainJs(`(() => {
+      return !DATA.pets.some((item) => item && item.id === ${JSON.stringify(created.id)}) &&
+        DATA.pets.length === ${baseline.pets};
+    })()`), 6000);
+    await waitFor(async () => !fs.existsSync(ryzhikDir), 4000);
+    const finalState = await mainJs(`({
+      pets: DATA.pets.length,
+      custom: DATA.pets.filter((item) => item && item.custom).length,
+      current: (DATA.pets.find((item) => item && item.current) || {}).id
+    })`);
+    check('второй питомец удалён, счётчик вернулся к исходному',
+      deletedSecond && !fs.existsSync(ryzhikDir) &&
+      finalState.pets === baseline.pets && finalState.custom === baseline.custom &&
+      finalState.current === 'tim', finalState);
+
+    // --- 4. Защита от опасных имён и записи из подложки ---
+    const security = await mainJs(`(async () => {
+      const png = ${JSON.stringify(PNG_DATA_URL)};
+      const badId = await window.keeper.petSaveAssets('custom-../bad', { base: png });
+      const noBase = await window.keeper.petSaveAssets('custom-test-nobase', { idle: png });
+      const badLoad = await window.keeper.petLoadAssets('../bad');
+      return { badId: badId, noBase: noBase, badLoad: badLoad };
+    })()`);
+    check('опасный id и набор без основы отклоняются',
+      security.badId && security.badId.ok === false &&
+      security.noBase && security.noBase.ok === false &&
+      security.badLoad && security.badLoad.ok === false, security);
+    check('после отказа папки питомцев не появились',
+      !fs.existsSync(path.join(petsRoot, 'custom-test-nobase')) &&
+      !fs.existsSync(path.join(petsRoot, 'custom-../bad')));
+
+    let overlayDeny = null;
+    try {
+      overlayDeny = await petJs(`window.keeper.petSaveAssets('custom-hack', { base: ${JSON.stringify(PNG_DATA_URL)} })`);
+    } catch (err) {
+      overlayDeny = { ok: false, error: String(err) };
+    }
+    check('подложка не может записывать ассеты питомца',
+      !!overlayDeny && overlayDeny.ok === false &&
+      /основн/i.test(overlayDeny.error || '') &&
+      !fs.existsSync(path.join(petsRoot, 'custom-hack')), overlayDeny);
+
+    console.log('PETSTEST: ' + JSON.stringify({
+      dialogShot: shotDialog,
+      collectionShot: shotCollection,
+      checks: checks,
+      failed: checks.filter((c) => !c.ok).map((c) => c.name)
+    }));
+  } catch (err) {
+    console.log('PETSTEST: FAILED ' + (err && err.message ? err.message : err) +
+      ' checks=' + JSON.stringify(checks));
+  } finally {
+    for (const key of envKeys) {
+      const value = prevEnv.get(key);
+      if (value === null || value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    try {
+      if (fixtures) fs.rmSync(fixtures, { recursive: true, force: true });
+    } catch (err) {
+      console.log('PETSTEST: cleanup fixtures failed ' + (err && err.message ? err.message : err));
+    }
+    try {
+      if (fs.existsSync(petsRoot)) {
+        for (const name of fs.readdirSync(petsRoot)) {
+          if (!beforeDirs.has(name)) fs.rmSync(path.join(petsRoot, name), { recursive: true, force: true });
+        }
+        if (!petsRootExisted && fs.readdirSync(petsRoot).length === 0) fs.rmdirSync(petsRoot);
+      }
+    } catch (err) {
+      console.log('PETSTEST: cleanup pets failed ' + (err && err.message ? err.message : err));
+    }
+    try {
+      for (const [file, bytes] of fileSnapshot) {
+        if (bytes === null) {
+          if (fs.existsSync(file)) fs.unlinkSync(file);
+        } else {
+          fs.mkdirSync(path.dirname(file), { recursive: true });
+          fs.writeFileSync(file, bytes);
+        }
+      }
+    } catch (err) {
+      console.log('PETSTEST: cleanup data failed ' + (err && err.message ? err.message : err));
+    }
+    app.quit();
+  }
+}
+
 // Запуск: electron . --ai-test --user-data-dir=<свежая папка>
 // Проверка этапа 9 без настоящего ключа и без интернета: локальный
 // OpenAI-совместимый сервер-заглушка, шифрование ключа Windows, настройки,
@@ -2915,4 +3628,4 @@ async function runAiTest({ mainWindow, app, store, secretStore, ai, getPetWindow
   }
 }
 
-module.exports = { runUiTest, runMemoryTest, runProgressTest, runKnowledgeTest, runCapsuleTest, runPetTest, runAiTest };
+module.exports = { runUiTest, runMemoryTest, runProgressTest, runKnowledgeTest, runCapsuleTest, runPetTest, runAiTest, runPetsTest };

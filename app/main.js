@@ -9,6 +9,7 @@ const { createSecretStore } = require('./secret');
 const ai = require('./ai');
 const voice = require('./voice');
 const { buildCapsule } = require('./capsule');
+const { createPetAssets, SLOTS: PET_ASSET_SLOTS } = require('./pet-assets');
 
 // Вывод в консоль не должен ронять приложение: если терминал закрыли или
 // вывод шёл в оборванный канал, запись в поток даёт EPIPE. Проверки печатают
@@ -32,6 +33,14 @@ const store = createStore(path.join(app.getPath('userData'), 'data.json'));
 
 // Ключ нейросети лежит отдельно от данных и только в зашифрованном виде.
 const secretStore = createSecretStore(path.join(app.getPath('userData'), 'ai-key.bin'), safeStorage);
+
+// Картинки своих питомцев лежат файлами рядом с data.json.
+const petAssets = createPetAssets(path.join(app.getPath('userData'), 'pets'));
+
+function isMainSender(event) {
+  return !!(event && mainWindow && !mainWindow.isDestroyed() &&
+    event.sender === mainWindow.webContents);
+}
 
 // Размер рабочего стола без панели задач (в CSS-пикселях, с учётом масштаба Windows).
 // workArea, а не workAreaSize: у неё есть x и y — по ним окно питомца ставится
@@ -113,9 +122,9 @@ const PET_PAUSE_MAX = 16000;
 const SETTLE_STEP_MS = 16;
 const SETTLE_STEPS = 12;
 
-// В --pet-test мышь шлёт сама проверка: настоящий курсор не должен двигать
-// питомца и менять состояния подложек.
-const PET_TEST_MOUSE = process.argv.includes('--pet-test');
+// В --pet-test и --pets-test мышь шлёт сама проверка: настоящий курсор не должен
+// двигать питомца и менять состояния подложек.
+const PET_TEST_MOUSE = process.argv.includes('--pet-test') || process.argv.includes('--pets-test');
 
 const petState = {
   hover: false,   // курсор над питомцем
@@ -625,9 +634,10 @@ function createOverlay(display) {
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
-      // Проверка --pet-test шлёт события мыши сама и не должна зависеть от
-      // настоящего курсора на рабочем столе.
-      additionalArguments: process.argv.includes('--pet-test') ? ['--pet-test'] : []
+      // Проверка --pet-test / --pets-test шлёт события мыши сама и не должна
+      // зависеть от настоящего курсора на рабочем столе.
+      additionalArguments: (process.argv.includes('--pet-test') || process.argv.includes('--pets-test'))
+        ? ['--pet-test'] : []
     }
   });
 
@@ -1060,6 +1070,88 @@ app.whenReady().then(() => {
   });
   ipcMain.handle('store:path', () => store.file());
 
+  // Свои питомцы: выбор картинок и наборов, запись файлов, чтение для обоих
+  // окон и удаление. Менять ассеты может только главное окно.
+  ipcMain.handle('pet:pick-asset', async (event, slot) => {
+    if (!isMainSender(event)) return { ok: false, error: 'Создавать питомцев можно только в основном окне.' };
+    if (typeof slot !== 'string' || PET_ASSET_SLOTS.indexOf(slot) === -1) {
+      return { ok: false, error: 'Неизвестное действие питомца.' };
+    }
+    try {
+      let filePath = '';
+      if (process.argv.includes('--pets-test')) {
+        filePath = process.env['KEEPER_PET_TEST_ASSET_' + slot.toUpperCase()] ||
+          process.env.KEEPER_PET_TEST_ASSET || '';
+      }
+      if (!filePath) {
+        const win = BrowserWindow.fromWebContents(event.sender) || mainWindow;
+        const answer = await dialog.showOpenDialog(win, {
+          title: 'Выбрать ассет питомца',
+          properties: ['openFile'],
+          filters: [{ name: 'Картинки питомца (PNG, GIF, WebP)', extensions: ['png', 'gif', 'webp', 'apng'] }]
+        });
+        if (answer.canceled || !answer.filePaths || !answer.filePaths.length) {
+          return { ok: false, canceled: true };
+        }
+        filePath = answer.filePaths[0];
+      }
+      return petAssets.readImageFile(filePath);
+    } catch (err) {
+      return { ok: false, error: 'Не удалось выбрать файл: ' + (err && err.message ? err.message : String(err)) };
+    }
+  });
+
+  ipcMain.handle('pet:pick-set', async (event) => {
+    if (!isMainSender(event)) return { ok: false, error: 'Загружать набор можно только в основном окне.' };
+    try {
+      let folderPath = '';
+      if (process.argv.includes('--pets-test')) {
+        folderPath = process.env.KEEPER_PET_TEST_SET_DIR || '';
+      }
+      if (!folderPath) {
+        const win = BrowserWindow.fromWebContents(event.sender) || mainWindow;
+        const answer = await dialog.showOpenDialog(win, {
+          title: 'Загрузить набор питомца',
+          properties: ['openDirectory']
+        });
+        if (answer.canceled || !answer.filePaths || !answer.filePaths.length) {
+          return { ok: false, canceled: true };
+        }
+        folderPath = answer.filePaths[0];
+      }
+      return petAssets.importFolder(folderPath);
+    } catch (err) {
+      return { ok: false, error: 'Не удалось загрузить набор: ' + (err && err.message ? err.message : String(err)) };
+    }
+  });
+
+  ipcMain.handle('pet:save-assets', (event, payload) => {
+    if (!isMainSender(event)) return { ok: false, error: 'Сохранять питомцев можно только в основном окне.' };
+    try {
+      return petAssets.save(payload && payload.id, payload && payload.slots);
+    } catch (err) {
+      return { ok: false, error: 'Не удалось сохранить ассеты: ' + (err && err.message ? err.message : String(err)) };
+    }
+  });
+
+  // Читать ассеты разрешено и подложке питомца на рабочем столе.
+  ipcMain.handle('pet:load-assets', (_event, petId) => {
+    try {
+      return petAssets.load(petId);
+    } catch (err) {
+      return { ok: false, error: 'Не удалось прочитать ассеты: ' + (err && err.message ? err.message : String(err)) };
+    }
+  });
+
+  ipcMain.handle('pet:delete-assets', (event, petId) => {
+    if (!isMainSender(event)) return { ok: false, error: 'Удалять питомцев можно только в основном окне.' };
+    try {
+      return petAssets.remove(petId);
+    } catch (err) {
+      return { ok: false, error: 'Не удалось удалить ассеты: ' + (err && err.message ? err.message : String(err)) };
+    }
+  });
+
   // Сообщение пользователя из главного окна или пузыря питомца. Дописываем
   // в файл здесь, в главном процессе: два быстрых сообщения не затрут друг
   // друга, а устаревшая копия данных из окна не перезапишет чужие правки.
@@ -1482,6 +1574,7 @@ app.whenReady().then(() => {
   if (process.argv.includes('--capsule-test')) require('./test').runCapsuleTest({ mainWindow, app, store });
   if (process.argv.includes('--pet-test')) require('./test').runPetTest({ app, store, getMain: () => mainWindow, getPetWindows: () => petEntries, petState: petState, syncPetMouseAt: syncPetMouseAt });
   if (process.argv.includes('--ai-test')) require('./test').runAiTest({ mainWindow, app, store, secretStore, ai: ai, getPetWindows: () => petEntries });
+  if (process.argv.includes('--pets-test')) require('./test').runPetsTest({ mainWindow, app, store, getPetWindows: () => petEntries });
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {

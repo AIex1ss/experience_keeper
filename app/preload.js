@@ -28,6 +28,14 @@ contextBridge.exposeInMainWorld('keeper', {
   // Путь к файлу данных — чтобы показать его в интерфейсе.
   dataPath: () => ipcRenderer.invoke('store:path'),
 
+  // Свои питомцы: выбор картинок для действий, набор из папки, запись,
+  // чтение для отрисовки в обоих окнах и удаление файлов.
+  petPickAsset: (slot) => ipcRenderer.invoke('pet:pick-asset', slot),
+  petPickSet: () => ipcRenderer.invoke('pet:pick-set'),
+  petSaveAssets: (id, slots) => ipcRenderer.invoke('pet:save-assets', { id: id, slots: slots }),
+  petLoadAssets: (id) => ipcRenderer.invoke('pet:load-assets', id),
+  petDeleteAssets: (id) => ipcRenderer.invoke('pet:delete-assets', id),
+
   // Собрать капсулу и сохранить её туда, куда укажет человек.
   exportCapsule: (data) => ipcRenderer.invoke('capsule:export', data),
 

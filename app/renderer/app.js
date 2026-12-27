@@ -9,6 +9,21 @@
 let DATA = DEFAULT_DATA;
 let saveTimer = null;
 
+// Свои питомцы: какие ассеты удалось загрузить с диска (id → слоты с data URL).
+const petAssetCache = new Map();
+const PET_SLOTS = [
+  {
+    key: 'base',
+    name: 'Питомец',
+    hint: 'Основной вид — обязателен. Из него собирается питомец, если для действия нет отдельной картинки.',
+    required: true
+  },
+  { key: 'idle', name: 'Простой', hint: 'Анимация ожидания, когда питомец стоит.' },
+  { key: 'blink', name: 'Моргание', hint: 'Короткая анимация глаз; показывается в покое.' },
+  { key: 'walk', name: 'Ходьба', hint: 'Анимация шага, пока питомец идёт по рабочему столу.' },
+  { key: 'sit', name: 'Сидит', hint: 'Вид или анимация, когда питомец отдыхает.' }
+];
+
 // --- помощники ---
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -115,18 +130,41 @@ function currentPet() {
   return DATA.pets.find((p) => p.current) || DATA.pets[0];
 }
 
+function petAlbumNames(slots) {
+  const have = slots || {};
+  return PET_SLOTS.filter((slot) => have[slot.key]).map((slot) => slot.name.toLowerCase());
+}
+
+// Рисунок питомца в карточке и на экране «Питомец»: у своего — картинка
+// из ассетов, у встроенного — прежний SVG с его цветами.
+function fillPetArt(container, pet, size) {
+  container.innerHTML = '';
+  const slots = pet && pet.custom ? petAssetCache.get(pet.id) : null;
+  if (slots && slots.base) {
+    const img = document.createElement('img');
+    img.className = 'pet-art-img';
+    img.src = slots.base;
+    img.alt = pet.name || 'Питомец';
+    img.width = size;
+    img.height = size;
+    img.draggable = false;
+    container.append(img);
+    return;
+  }
+  container.innerHTML = petSvg(pet.colorTop, pet.colorBottom, size);
+}
+
 function renderPet() {
   const xp = PROGRESS.totalXp(DATA.records);
   const stage = PROGRESS.stageFor(xp);
   const pet = currentPet();
 
   document.getElementById('pet-day').textContent = 'день ' + DATA.pet.day;
-  document.getElementById('pet-name').textContent = DATA.pet.name;
+  document.getElementById('pet-name').textContent = pet.name || DATA.pet.name;
   document.getElementById('pet-stage').textContent =
     stage.name + ' · стадия ' + (stage.index + 1) + ' из ' + stage.total;
 
-  document.getElementById('pet-portrait').innerHTML =
-    petSvg(pet.colorTop, pet.colorBottom, 132);
+  fillPetArt(document.getElementById('pet-portrait'), pet, 132);
 
   // Полоска показывает путь внутри текущей стадии, а не от нуля.
   const bar = document.getElementById('pet-bar');
@@ -178,6 +216,136 @@ function renderPet() {
 
 /* ================= питомцы (коллекция) ================= */
 
+let petsDeleteArmedId = null;
+let petsDeleteTimer = null;
+let petDialogSlots = {};
+let petDialogBusy = false;
+let customPetSeq = 0;
+
+function setPetsNote(text, kind) {
+  const node = document.getElementById('pets-action-note');
+  if (!node) return;
+  node.textContent = text || '';
+  node.classList.toggle('is-ok', kind === 'is-ok');
+  node.classList.toggle('is-error', kind === 'is-error');
+}
+
+function makeCustomPetId() {
+  let id;
+  do {
+    customPetSeq += 1;
+    id = 'custom-' + Date.now().toString(36) + '-' + customPetSeq;
+  } while ((DATA.pets || []).some((pet) => pet && pet.id === id));
+  return id;
+}
+
+// Сохранить данные сразу, без отложенного таймера: создание и удаление
+// питомца не должны потеряться, если окно закроют сразу после нажатия.
+async function saveDataNow() {
+  if (!window.keeper) {
+    saveSoon();
+    return true;
+  }
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  const ok = await window.keeper.save(DATA);
+  return ok !== false;
+}
+
+async function refreshCustomAssets() {
+  petAssetCache.clear();
+  if (!window.keeper || typeof window.keeper.petLoadAssets !== 'function') return;
+  const pets = Array.isArray(DATA.pets) ? DATA.pets : [];
+  for (const pet of pets) {
+    if (!pet || !pet.custom || typeof pet.id !== 'string') continue;
+    try {
+      const result = await window.keeper.petLoadAssets(pet.id);
+      if (result && result.ok && result.slots) petAssetCache.set(pet.id, result.slots);
+    } catch (err) {
+      console.error('PET ASSETS LOAD FAILED', err);
+    }
+  }
+}
+
+async function choosePet(id) {
+  const target = (DATA.pets || []).find((pet) => pet && pet.id === id);
+  if (!target || !target.unlocked) return;
+  const prevPets = DATA.pets.map((pet) => Object.assign({}, pet));
+  const prevName = DATA.pet ? DATA.pet.name : '';
+  for (const pet of DATA.pets) pet.current = pet.id === id;
+  DATA.pet.name = target.name;
+  try {
+    if (!(await saveDataNow())) throw new Error('данные не записались на диск');
+    setPetsNote('Текущий питомец — ' + target.name + '.', 'is-ok');
+    renderAll();
+  } catch (err) {
+    DATA.pets = prevPets;
+    DATA.pet.name = prevName;
+    setPetsNote('Не удалось выбрать питомца: ' + (err && err.message ? err.message : String(err)), 'is-error');
+    renderAll();
+  }
+}
+
+function armDeletePet(id) {
+  if (petsDeleteArmedId === id) {
+    clearTimeout(petsDeleteTimer);
+    petsDeleteTimer = null;
+    petsDeleteArmedId = null;
+    removeCustomPet(id);
+    return;
+  }
+  petsDeleteArmedId = id;
+  clearTimeout(petsDeleteTimer);
+  petsDeleteTimer = setTimeout(() => {
+    petsDeleteTimer = null;
+    petsDeleteArmedId = null;
+    renderPets();
+  }, 3000);
+  renderPets();
+}
+
+async function removeCustomPet(id) {
+  const index = DATA.pets.findIndex((pet) => pet && pet.id === id && pet.custom);
+  if (index === -1) return;
+  const prevPets = DATA.pets.map((pet) => Object.assign({}, pet));
+  const prevName = DATA.pet ? DATA.pet.name : '';
+  const removed = DATA.pets[index];
+  DATA.pets.splice(index, 1);
+  if (removed.current) {
+    const fallback = DATA.pets.find((pet) => pet && pet.id === 'tim') ||
+      DATA.pets.find((pet) => pet && pet.unlocked) || DATA.pets[0];
+    if (fallback) {
+      for (const pet of DATA.pets) pet.current = pet === fallback;
+      DATA.pet.name = fallback.name;
+    }
+  }
+  try {
+    if (!(await saveDataNow())) throw new Error('данные не записались на диск');
+  } catch (err) {
+    DATA.pets = prevPets;
+    DATA.pet.name = prevName;
+    setPetsNote('Не удалось удалить питомца: ' + (err && err.message ? err.message : String(err)), 'is-error');
+    renderAll();
+    return;
+  }
+
+  petAssetCache.delete(id);
+  let warning = '';
+  if (window.keeper && typeof window.keeper.petDeleteAssets === 'function') {
+    try {
+      const result = await window.keeper.petDeleteAssets(id);
+      if (result && result.ok === false) warning = result.error || 'файлы ассетов не удалены';
+    } catch (err) {
+      warning = err && err.message ? err.message : String(err);
+    }
+  }
+  setPetsNote(
+    warning ? 'Питомец удалён, но файлы остались: ' + warning : 'Питомец удалён.',
+    warning ? 'is-error' : 'is-ok'
+  );
+  renderAll();
+}
+
 function renderPets() {
   const grid = document.getElementById('pets-grid');
   grid.innerHTML = '';
@@ -189,9 +357,10 @@ function renderPets() {
   for (const pet of DATA.pets) {
     const card = el('div', 'pet-card');
     if (!pet.unlocked) card.classList.add('locked');
+    if (pet.custom) card.classList.add('pet-card-custom');
 
     const art = el('div', 'pet-card-art');
-    art.innerHTML = petSvg(pet.colorTop, pet.colorBottom, 96);
+    fillPetArt(art, pet, 96);
 
     const top = el('div', 'pet-card-top');
     const badge = pet.current
@@ -201,11 +370,328 @@ function renderPets() {
         : el('span', 'badge badge-locked', 'скоро');
     top.append(el('span', 'pet-card-name', pet.name), badge);
 
+    const species = pet.custom ? 'Свой питомец' : pet.species + ' · ' + pet.character;
+    let text = pet.text;
+    if (pet.custom) {
+      const names = petAlbumNames(petAssetCache.get(pet.id));
+      text = names.length
+        ? 'Ассеты: ' + names.join(', ') + '.'
+        : 'Ассеты не найдены — показывается запасной вид.';
+    }
     card.append(art, top,
-      el('div', 'pet-card-species', pet.species + ' · ' + pet.character),
-      el('div', 'pet-card-text', pet.text));
+      el('div', 'pet-card-species', species),
+      el('div', 'pet-card-text', text));
+
+    if (pet.unlocked) {
+      const actions = el('div', 'pet-card-actions');
+      if (!pet.current) {
+        const choose = el('button', 'btn btn-small pet-choose', 'Сделать текущим');
+        choose.type = 'button';
+        choose.addEventListener('click', () => choosePet(pet.id));
+        actions.append(choose);
+      }
+      if (pet.custom) {
+        const armed = petsDeleteArmedId === pet.id;
+        const remove = el('button', 'link-btn link-danger pet-delete',
+          armed ? 'Точно удалить?' : 'Удалить');
+        if (armed) remove.classList.add('armed');
+        remove.type = 'button';
+        remove.addEventListener('click', () => armDeletePet(pet.id));
+        actions.append(remove);
+      }
+      if (actions.children.length) card.append(actions);
+    }
 
     grid.append(card);
+  }
+}
+
+/* ---------- создание своего питомца ---------- */
+
+function showPetFormError(text) {
+  const node = document.getElementById('pet-form-error');
+  if (node) node.textContent = text || '';
+}
+
+function updatePetDialogSave() {
+  const save = document.getElementById('pet-dialog-save');
+  if (!save) return;
+  save.disabled = petDialogBusy;
+  save.textContent = petDialogBusy ? 'Сохраняю…' : 'Создать питомца';
+}
+
+function renderPetDialogSlots() {
+  const box = document.getElementById('pet-slots');
+  if (!box) return;
+  box.innerHTML = '';
+  for (const slotDef of PET_SLOTS) {
+    const asset = petDialogSlots[slotDef.key];
+    const row = el('div', 'pet-slot');
+    row.dataset.slot = slotDef.key;
+
+    const preview = el('div', 'pet-slot-preview');
+    if (asset && asset.dataUrl) {
+      const img = document.createElement('img');
+      img.src = asset.dataUrl;
+      img.alt = slotDef.name;
+      img.draggable = false;
+      preview.append(img);
+    } else {
+      preview.append(el('span', 'pet-slot-empty', '—'));
+    }
+
+    const info = el('div', 'pet-slot-info');
+    const name = el('div', 'pet-slot-name', slotDef.name);
+    if (slotDef.required) name.append(el('span', 'pet-slot-required', 'обязательно'));
+    info.append(name, el('div', 'pet-slot-hint', slotDef.hint));
+    info.append(el('div', 'pet-slot-file', asset && asset.filename ? asset.filename : 'Файл не выбран'));
+
+    const actions = el('div', 'pet-slot-actions');
+    const pick = el('button', 'btn btn-small pet-slot-pick', asset ? 'Заменить' : 'Выбрать файл');
+    pick.type = 'button';
+    pick.dataset.slot = slotDef.key;
+    pick.addEventListener('click', () => pickPetAsset(slotDef.key));
+    actions.append(pick);
+    if (asset) {
+      const clear = el('button', 'link-btn link-danger pet-slot-clear', 'Убрать');
+      clear.type = 'button';
+      clear.addEventListener('click', () => {
+        if (petDialogBusy) return;
+        delete petDialogSlots[slotDef.key];
+        renderPetDialogSlots();
+        updatePetDialogSave();
+      });
+      actions.append(clear);
+    }
+
+    row.append(preview, info, actions);
+    box.append(row);
+  }
+}
+
+async function pickPetAsset(slot) {
+  if (petDialogBusy) return;
+  showPetFormError('');
+  if (!window.keeper || typeof window.keeper.petPickAsset !== 'function') {
+    showPetFormError('Выбор файлов работает только в приложении.');
+    return;
+  }
+  try {
+    const result = await window.keeper.petPickAsset(slot);
+    if (!result || result.canceled) return;
+    if (!result.ok) {
+      showPetFormError(result.error || 'Не удалось выбрать файл.');
+      return;
+    }
+    petDialogSlots[slot] = {
+      dataUrl: result.dataUrl,
+      filename: result.filename,
+      ext: result.ext,
+      size: result.size
+    };
+    renderPetDialogSlots();
+    updatePetDialogSave();
+  } catch (err) {
+    showPetFormError('Не удалось выбрать файл: ' + (err && err.message ? err.message : String(err)));
+  }
+}
+
+function openPetDialog(prefill) {
+  const dialog = document.getElementById('pet-dialog');
+  if (!dialog) return;
+  const pre = prefill || {};
+  petDialogBusy = false;
+  petDialogSlots = {};
+  if (pre.assets) {
+    for (const slotDef of PET_SLOTS) {
+      const asset = pre.assets[slotDef.key];
+      if (asset && typeof asset.dataUrl === 'string' && asset.dataUrl) {
+        petDialogSlots[slotDef.key] = asset;
+      }
+    }
+  }
+  const nameInput = document.getElementById('pet-name-input');
+  if (nameInput) nameInput.value = typeof pre.name === 'string' ? pre.name.slice(0, 40) : '';
+  const note = document.getElementById('pet-import-note');
+  if (note) {
+    note.textContent = pre.note || '';
+    note.hidden = !pre.note;
+  }
+  showPetFormError('');
+  renderPetDialogSlots();
+  updatePetDialogSave();
+  if (typeof dialog.showModal === 'function') {
+    if (!dialog.open) dialog.showModal();
+  } else {
+    dialog.setAttribute('open', '');
+  }
+  if (nameInput) nameInput.focus();
+}
+
+function closePetDialog() {
+  if (petDialogBusy) return;
+  const dialog = document.getElementById('pet-dialog');
+  if (!dialog) return;
+  if (typeof dialog.close === 'function' && dialog.open) dialog.close();
+  else dialog.removeAttribute('open');
+}
+
+async function importPetSet() {
+  if (!window.keeper || typeof window.keeper.petPickSet !== 'function') {
+    setPetsNote('Загрузка набора работает только в приложении.', 'is-error');
+    return;
+  }
+  setPetsNote('Выберите папку с набором питомца…', '');
+  try {
+    const result = await window.keeper.petPickSet();
+    if (!result || result.canceled) {
+      setPetsNote('', '');
+      return;
+    }
+    if (!result.ok) {
+      setPetsNote(result.error || 'Не удалось загрузить набор.', 'is-error');
+      return;
+    }
+    setPetsNote('', '');
+    const folder = typeof result.folderName === 'string'
+      ? result.folderName.replace(/[_-]+/g, ' ').trim()
+      : '';
+    const found = PET_SLOTS
+      .filter((slotDef) => result.assets && result.assets[slotDef.key])
+      .map((slotDef) => slotDef.name.toLowerCase());
+    const missing = [];
+    if (!result.assets || !result.assets.base) missing.push('основной ассет «Питомец»');
+    let note = 'Из папки загружено: ' + found.join(', ') + '.';
+    if (missing.length) note += ' Не хватает: ' + missing.join(', ') + ' — добавьте вручную.';
+    if (Array.isArray(result.unmatched) && result.unmatched.length) {
+      const shown = result.unmatched.slice(0, 5).join(', ');
+      const rest = result.unmatched.length > 5 ? ' и ещё ' + (result.unmatched.length - 5) : '';
+      note += ' Не распознаны: ' + shown + rest + '.';
+    }
+    openPetDialog({
+      name: folder ? folder.slice(0, 40) : '',
+      assets: result.assets,
+      note: note
+    });
+  } catch (err) {
+    setPetsNote('Не удалось загрузить набор: ' + (err && err.message ? err.message : String(err)), 'is-error');
+  }
+}
+
+async function submitPetForm(event) {
+  if (event) event.preventDefault();
+  if (petDialogBusy) return;
+  showPetFormError('');
+  const nameInput = document.getElementById('pet-name-input');
+  const name = nameInput ? nameInput.value.trim() : '';
+  if (!name) {
+    showPetFormError('Введите имя питомца.');
+    if (nameInput) nameInput.focus();
+    return;
+  }
+  if (!petDialogSlots.base) {
+    showPetFormError('Добавьте основной ассет «Питомец» — без него питомца не показать.');
+    return;
+  }
+  if (!window.keeper || typeof window.keeper.petSaveAssets !== 'function') {
+    showPetFormError('Создание питомцев работает только в приложении.');
+    return;
+  }
+
+  const id = makeCustomPetId();
+  const payload = {};
+  for (const slotDef of PET_SLOTS) {
+    if (petDialogSlots[slotDef.key]) payload[slotDef.key] = petDialogSlots[slotDef.key].dataUrl;
+  }
+  petDialogBusy = true;
+  updatePetDialogSave();
+  let rollbackAssets = false;
+  const prevPets = (DATA.pets || []).map((pet) => Object.assign({}, pet));
+  const prevName = DATA.pet ? DATA.pet.name : '';
+  try {
+    const assetResult = await window.keeper.petSaveAssets(id, payload);
+    if (!assetResult || !assetResult.ok) {
+      throw new Error(assetResult && assetResult.error ? assetResult.error : 'не удалось сохранить ассеты');
+    }
+    rollbackAssets = true;
+
+    const pet = {
+      id: id,
+      name: name,
+      species: 'Свой',
+      character: 'Ваш',
+      text: 'Ваш питомец из собственных ассетов.',
+      colorTop: '#DDE7E0',
+      colorBottom: '#7A9585',
+      unlocked: true,
+      current: true,
+      custom: true,
+      assets: assetResult.assets || {}
+    };
+    for (const item of DATA.pets) item.current = false;
+    DATA.pets.push(pet);
+    if (!DATA.pet) DATA.pet = {};
+    DATA.pet.name = name;
+
+    if (!(await saveDataNow())) throw new Error('данные не записались на диск');
+    rollbackAssets = false; // питомец уже в data.json, откатывать нечего
+
+    const loaded = {};
+    for (const slotDef of PET_SLOTS) {
+      if (petDialogSlots[slotDef.key]) loaded[slotDef.key] = petDialogSlots[slotDef.key].dataUrl;
+    }
+    petAssetCache.set(id, loaded);
+    petDialogSlots = {};
+    const dialog = document.getElementById('pet-dialog');
+    if (dialog && typeof dialog.close === 'function' && dialog.open) dialog.close();
+    else if (dialog) dialog.removeAttribute('open');
+    setPetsNote('Питомец «' + name + '» создан и выбран текущим.', 'is-ok');
+    renderAll();
+  } catch (err) {
+    if (rollbackAssets) {
+      DATA.pets = prevPets;
+      DATA.pet.name = prevName;
+      try {
+        await window.keeper.petDeleteAssets(id);
+      } catch (ignored) { /* файлы могли не успеть появиться */ }
+      renderAll();
+    }
+    showPetFormError('Не удалось создать питомца: ' + (err && err.message ? err.message : String(err)));
+  } finally {
+    petDialogBusy = false;
+    updatePetDialogSave();
+  }
+}
+
+function wirePets() {
+  const create = document.getElementById('pet-create');
+  const upload = document.getElementById('pet-upload-set');
+  const dialog = document.getElementById('pet-dialog');
+  const form = document.getElementById('pet-form');
+  const close = document.getElementById('pet-dialog-close');
+  const cancel = document.getElementById('pet-dialog-cancel');
+  const canCreate = !!(window.keeper &&
+    typeof window.keeper.petPickAsset === 'function' &&
+    typeof window.keeper.petPickSet === 'function' &&
+    typeof window.keeper.petSaveAssets === 'function');
+
+  if (!canCreate) {
+    for (const button of [create, upload]) {
+      if (!button) continue;
+      button.disabled = true;
+      button.title = 'Свои питомцы работают только в приложении.';
+    }
+  } else {
+    if (create) create.addEventListener('click', () => openPetDialog());
+    if (upload) upload.addEventListener('click', () => importPetSet());
+  }
+  if (form) form.addEventListener('submit', submitPetForm);
+  if (close) close.addEventListener('click', closePetDialog);
+  if (cancel) cancel.addEventListener('click', closePetDialog);
+  if (dialog) {
+    dialog.addEventListener('cancel', (event) => {
+      if (petDialogBusy) event.preventDefault();
+    });
   }
 }
 
@@ -1549,6 +2035,7 @@ async function reloadData() {
 
       if (fresh) {
         DATA = fresh;
+        await refreshCustomAssets();
         renderAll();
       }
     } while (reloadAgain);
@@ -1567,6 +2054,11 @@ async function boot() {
       if (!DATA.pet) DATA.pet = DEFAULT_DATA.pet;
       // Раньше раздел назывался «Знание» — фильтр «Знания» его не находил.
       let migrated = false;
+      const current = DATA.pets.find((pet) => pet && pet.current);
+      if (current && current.name && DATA.pet.name !== current.name) {
+        DATA.pet.name = current.name;
+        migrated = true;
+      }
       if (DATA.theme !== 'dark' && DATA.theme !== 'light') {
         DATA.theme = DEFAULT_DATA.theme;
         migrated = true;
@@ -1624,11 +2116,13 @@ async function boot() {
     window.keeper.onAiState((state) => handleAiState(state));
   }
 
+  await refreshCustomAssets();
   wireNav();
   wireChat();
   wireVoice();
   wireKnowledge();
   wireCapsule();
+  wirePets();
   wireTheme();
   wireAiSettings();
   wireGuide();

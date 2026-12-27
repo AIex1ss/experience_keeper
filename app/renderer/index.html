@@ -165,7 +165,14 @@
   <section class="screen" id="screen-pets">
     <div class="screen-head">
       <h1>Питомцы</h1>
+      <div class="head-actions">
+        <button class="btn btn-primary btn-small" id="pet-create" type="button">Создать своего питомца</button>
+        <button class="btn btn-small" id="pet-upload-set" type="button">Загрузить набор питомца</button>
+      </div>
+    </div>
+    <div class="pets-meta">
       <span class="hint" id="pets-hint"></span>
+      <span class="pets-note" id="pets-action-note" role="status" aria-live="polite"></span>
     </div>
     <div class="pets-grid" id="pets-grid"></div>
   </section>
@@ -310,6 +317,35 @@
   </section>
 
 </main>
+
+<!-- ============ СОЗДАНИЕ СВОЕГО ПИТОМЦА ============ -->
+<dialog class="pet-dialog" id="pet-dialog" aria-labelledby="pet-dialog-title">
+  <form class="pet-dialog-form" id="pet-form" novalidate>
+    <div class="pet-dialog-head">
+      <h2 id="pet-dialog-title">Создать своего питомца</h2>
+      <button class="pet-dialog-close" id="pet-dialog-close" type="button" aria-label="Закрыть">×</button>
+    </div>
+    <div class="pet-dialog-body">
+      <div class="ai-field">
+        <label class="ai-label" for="pet-name-input">Имя питомца</label>
+        <input class="form-input" id="pet-name-input" type="text" maxlength="40"
+               autocomplete="off" placeholder="Например, Рыжик">
+      </div>
+      <p class="ai-hint zero-margin">
+        Добавьте картинку питомца и отдельные ассеты для действий (PNG, GIF, WebP).
+        Для набора из папки назовите файлы pet, idle, blink, walk, sit — или по-русски:
+        питомец, простой, моргание, ходьба, сидит.
+      </p>
+      <div class="pet-import-note" id="pet-import-note" hidden></div>
+      <div class="pet-slots" id="pet-slots"></div>
+    </div>
+    <div class="form-error pet-dialog-error" id="pet-form-error"></div>
+    <div class="pet-dialog-actions">
+      <button class="btn btn-small" id="pet-dialog-cancel" type="button">Отмена</button>
+      <button class="btn btn-primary btn-small" id="pet-dialog-save" type="submit">Создать питомца</button>
+    </div>
+  </form>
+</dialog>
 
 <script src="data.js"></script>
 <script src="memory.js"></script>

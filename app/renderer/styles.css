@@ -413,6 +413,13 @@ select.form-input{cursor:pointer}
 .guide-tips b{color:var(--ink)}
 
 /* ---------- коллекция питомцев ---------- */
+.pets-meta{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
+}
+.pets-note{font-size:12.5px;color:var(--muted)}
+.pets-note:empty{display:none}
+.pets-note.is-ok{color:var(--green)}
+.pets-note.is-error{color:var(--danger)}
 .pets-grid{
   display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));
   gap:14px;align-content:start;
@@ -429,6 +436,10 @@ select.form-input{cursor:pointer}
 }
 /* Закрытые питомцы бледнее, но цвет остаётся: иначе они все на одно лицо. */
 .pet-card.locked .pet-card-art{filter:saturate(.4);opacity:.75}
+.pet-art-img{
+  display:block;max-width:100%;max-height:100%;object-fit:contain;
+  pointer-events:none;user-select:none;-webkit-user-drag:none;
+}
 .pet-card-top{display:flex;align-items:center;gap:8px;justify-content:space-between;width:100%}
 .pet-card-name{font-size:16px;font-weight:600}
 .pet-card-species{font-size:12.5px;color:var(--muted)}
@@ -439,6 +450,75 @@ select.form-input{cursor:pointer}
 }
 .badge-now{background:var(--green);color:var(--on-green)}
 .badge-locked{background:var(--badge-locked);color:var(--muted)}
+.pet-card-actions{
+  display:flex;align-items:center;gap:12px;flex-wrap:wrap;width:100%;margin-top:2px;
+}
+
+/* ---------- создание своего питомца ---------- */
+.pet-dialog{
+  width:min(660px,calc(100vw - 48px));max-height:calc(100vh - 28px);padding:0;
+  border:1px solid var(--line);border-radius:16px;background:var(--card);color:var(--ink);
+  box-shadow:0 24px 60px rgba(0,0,0,.28);
+}
+.pet-dialog::backdrop{background:rgba(14,18,16,.42)}
+.pet-dialog[open]{display:flex}
+.pet-dialog-form{
+  display:flex;flex-direction:column;min-height:0;max-height:calc(100vh - 30px);width:100%;
+}
+.pet-dialog-head{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:18px 20px 10px;border-bottom:1px solid var(--line);
+}
+.pet-dialog-head h2{margin:0;font-size:18px;font-weight:600}
+.pet-dialog-close{
+  border:0;background:none;color:var(--muted);font-size:24px;line-height:1;
+  cursor:pointer;padding:0 2px;border-radius:6px;
+}
+.pet-dialog-close:hover{color:var(--ink)}
+.pet-dialog-body{
+  padding:14px 20px;overflow-y:auto;display:grid;gap:10px;min-height:0;
+}
+.pet-import-note{
+  font-size:12.5px;line-height:1.45;color:var(--ink);background:var(--green-soft);
+  border:1px solid var(--green-border);border-radius:10px;padding:9px 11px;
+}
+.pet-import-note[hidden]{display:none}
+.pet-slots{display:grid;gap:8px}
+.pet-slot{
+  display:flex;align-items:center;gap:12px;padding:7px 10px;
+  border:1px solid var(--line);border-radius:12px;background:var(--surface);
+}
+.pet-slot-preview{
+  width:56px;height:56px;flex:0 0 56px;border-radius:50%;
+  background:radial-gradient(circle at 50% 40%,var(--pet-art-1),var(--pet-art-2));
+  display:grid;place-items:center;overflow:hidden;
+}
+.pet-slot-preview img{
+  display:block;max-width:100%;max-height:100%;object-fit:contain;
+  pointer-events:none;user-select:none;
+}
+.pet-slot-empty{color:var(--muted);font-size:18px}
+.pet-slot-info{flex:1;min-width:0;display:grid;gap:2px}
+.pet-slot-name{
+  font-size:14px;font-weight:600;display:flex;align-items:center;gap:7px;flex-wrap:wrap;
+}
+.pet-slot-required{
+  font-size:10.5px;font-weight:600;padding:1px 7px;border-radius:99px;
+  background:var(--green-soft);color:var(--green);
+}
+.pet-slot-hint{font-size:12px;line-height:1.4;color:var(--muted)}
+.pet-slot-file{
+  font-size:11.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.pet-slot-actions{
+  display:flex;flex-direction:column;align-items:flex-start;gap:5px;flex:0 0 auto;
+}
+.pet-slot-actions .link-btn{font-size:12px}
+.pet-dialog-error{padding:0 20px 10px;background:var(--card)}
+.pet-dialog-actions{
+  display:flex;justify-content:flex-end;gap:8px;padding:10px 20px 14px;
+  border-top:1px solid var(--line);background:var(--card);border-radius:0 0 16px 16px;
+}
 
 @media (max-width:1000px){
   .grid-2{grid-template-columns:1fr}
