@@ -1954,6 +1954,8 @@ async function runPetsTest({ mainWindow, app, store, getPetWindows }) {
   let fixtures = '';
   let shotDialog = '';
   let shotCollection = '';
+  let shotSettings = '';
+  let shotOverlay = '';
 
   try {
     fixtures = fs.mkdtempSync(path.join(os.tmpdir(), 'keeper-pets-test-'));
@@ -2163,27 +2165,30 @@ async function runPetsTest({ mainWindow, app, store, getPetWindows }) {
     const overlayOn = await waitFor(async () => await petJs(`(() => {
       const pet = document.getElementById('pet');
       const base = document.getElementById('pet-img-base');
-      return !!(pet && pet.classList.contains('custom-pet') && base &&
+      const builtin = document.getElementById('pet-builtin');
+      return !!(pet && pet.classList.contains('custom-pet') && base && builtin &&
         (base.getAttribute('src') || '').indexOf('data:image/png') === 0 &&
-        document.getElementById('pet-builtin').hidden);
+        builtin.hasAttribute('hidden') && getComputedStyle(builtin).display === 'none');
     })()`), 6000);
     const overlay = await petJs(`(() => {
       const pet = document.getElementById('pet');
       const visible = Array.from(document.querySelectorAll('.pet-img')).find((img) => !img.hidden);
       const base = document.getElementById('pet-img-base');
       const walk = document.getElementById('pet-img-walk');
+      const builtin = document.getElementById('pet-builtin');
       return {
         custom: pet.classList.contains('custom-pet'),
         hasWalk: pet.classList.contains('has-walk'),
         active: visible ? visible.id : null,
-        builtinHidden: document.getElementById('pet-builtin').hidden,
+        builtinHidden: getComputedStyle(builtin).display === 'none',
+        builtinAttr: builtin.hasAttribute('hidden'),
         baseSrc: (base.getAttribute('src') || '').slice(0, 22),
         walkSrc: (walk.getAttribute('src') || '').slice(0, 22),
         bubbleName: document.getElementById('bubble-name').textContent
       };
     })()`);
     check('питомец на столе показывает свой ассет вместо встроенного',
-      overlayOn && overlay.custom && overlay.builtinHidden && overlay.hasWalk &&
+      overlayOn && overlay.custom && overlay.builtinHidden && overlay.builtinAttr && overlay.hasWalk &&
       overlay.baseSrc.indexOf('data:image/png') === 0 && overlay.walkSrc.indexOf('data:image/gif') === 0 &&
       (overlay.active === 'pet-img-base' || overlay.active === 'pet-img-walk') &&
       overlay.bubbleName.indexOf('Рыжик') === 0, overlay);
@@ -2340,7 +2345,209 @@ async function runPetsTest({ mainWindow, app, store, getPetWindows }) {
     shotCollection = path.join(os.tmpdir(), 'keeper_pets_collection.png');
     await writeShot(shotCollection);
 
-    // --- 3. Переключение и удаление ---
+    // --- 3. Размер питомца на столе ---
+    const sizeUi = await mainJs(`(() => {
+      document.querySelector('[data-screen="settings"]').click();
+      const input = document.getElementById('pet-size');
+      const hint = document.getElementById('pet-size-hint');
+      const value = document.getElementById('pet-size-value');
+      if (!input) return { ok: false };
+      const rect = input.getBoundingClientRect();
+      const card = input.closest('.card');
+      return {
+        type: input.type, min: input.min, max: input.max, step: input.step,
+        value: input.value, label: value ? value.textContent : '',
+        hint: hint ? hint.textContent.trim() : '',
+        visible: !!(card && getComputedStyle(card).display !== 'none' && rect.width > 0 && rect.height > 0),
+        dataSize: DATA.pet && DATA.pet.size,
+        norm: [normalizePetSize(null), normalizePetSize(''), normalizePetSize('10'),
+          normalizePetSize('240'), normalizePetSize('abc')]
+      };
+    })()`);
+    check('в настройках есть ползунок размера питомца на столе',
+      sizeUi.type === 'range' && sizeUi.min === '50' && sizeUi.max === '200' &&
+      sizeUi.step === '10' && sizeUi.value === '100' && sizeUi.label === '100%' &&
+      sizeUi.dataSize === 100 && sizeUi.visible && sizeUi.hint.indexOf('50%') !== -1 &&
+      JSON.stringify(sizeUi.norm) === '[100,100,50,200,100]', sizeUi);
+
+    shotSettings = path.join(os.tmpdir(), 'keeper_pets_settings.png');
+    await writeShot(shotSettings);
+
+    // Останавливаем ходьбу, чтобы замеры позиции не зависели от шага.
+    const walkWasEnabled = await mainJs(`(async () => {
+      const item = DATA.settings.find((setting) => setting && setting.key === 'desktop');
+      const was = !item || item.enabled !== false;
+      if (item) item.enabled = false;
+      await saveDataNow();
+      return was;
+    })()`);
+    await waitFor(async () => await petJs(`!document.getElementById('pet').classList.contains('is-walking')`), 4000);
+    await wait(250);
+
+    const sizeProbe = `(async () => {
+      const hello = await window.keeper.petHello();
+      const pet = document.getElementById('pet');
+      const rect = pet.getBoundingClientRect();
+      return {
+        physX: hello.physX, physY: hello.physY, sizePhys: hello.sizePhys,
+        cssWidth: parseFloat(pet.style.width) || rect.width,
+        left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom,
+        viewW: window.innerWidth, viewH: window.innerHeight
+      };
+    })()`;
+    const sizeBefore = await petJs(sizeProbe);
+
+    await mainJs(`(() => {
+      const input = document.getElementById('pet-size');
+      input.value = '80';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      return true;
+    })()`);
+    const sizeShrunk = await waitFor(async () => await petJs(`(async () => {
+      const hello = await window.keeper.petHello();
+      return Math.abs(hello.sizePhys - ${sizeBefore.sizePhys * 0.8}) < 0.02;
+    })()`), 4000);
+    const afterShrink = await petJs(sizeProbe);
+    const shrinkAnchorOk =
+      Math.abs((afterShrink.physX + afterShrink.sizePhys / 2) - (sizeBefore.physX + sizeBefore.sizePhys / 2)) < 1.5 &&
+      Math.abs((afterShrink.physY + afterShrink.sizePhys) - (sizeBefore.physY + sizeBefore.sizePhys)) < 1.5;
+    const shrinkLabel = await mainJs(`document.getElementById('pet-size-value').textContent`);
+    const shrinkData = await mainJs(`DATA.pet.size`);
+    check('ползунок сразу уменьшает питомца, сохраняя центр и нижний край',
+      sizeShrunk && shrinkLabel === '80%' && shrinkData === 80 && shrinkAnchorOk &&
+      Math.abs(afterShrink.cssWidth - sizeBefore.cssWidth * 0.8) < 0.6 &&
+      Math.abs((afterShrink.physX - sizeBefore.physX) - (sizeBefore.sizePhys - afterShrink.sizePhys) / 2) < 1.5 &&
+      Math.abs((afterShrink.physY - sizeBefore.physY) - (sizeBefore.sizePhys - afterShrink.sizePhys)) < 1.5,
+      { before: sizeBefore, after: afterShrink, shrinkLabel, shrinkData, shrinkAnchorOk });
+
+    const sizeSaved80 = await waitFor(async () => {
+      const disk = store.load();
+      return !!(disk && disk.pet && disk.pet.size === 80);
+    }, 3000);
+    check('размер, выставленный ползунком, дописывается в data.json', sizeSaved80,
+      { diskSize: (store.load() || {}).pet });
+
+    // Размер из сохранённых данных применяет главный процесс (без живого показа).
+    await mainJs(`(async () => {
+      DATA.pet.size = 150;
+      await saveDataNow();
+      return true;
+    })()`);
+    const sizeApplied = await waitFor(async () => await petJs(`(async () => {
+      const hello = await window.keeper.petHello();
+      return Math.abs(hello.sizePhys - ${sizeBefore.sizePhys * 1.5}) < 0.02;
+    })()`), 4000);
+    const afterGrow = await petJs(sizeProbe);
+    const growAnchorOk =
+      Math.abs((afterGrow.physX + afterGrow.sizePhys / 2) - (sizeBefore.physX + sizeBefore.sizePhys / 2)) < 1.5 &&
+      Math.abs((afterGrow.physY + afterGrow.sizePhys) - (sizeBefore.physY + sizeBefore.sizePhys)) < 1.5;
+    check('сохранённый размер 150% применяется к подложке с тем же якорем',
+      sizeApplied && growAnchorOk &&
+      Math.abs(afterGrow.cssWidth - sizeBefore.cssWidth * 1.5) < 0.6, { afterGrow, growAnchorOk });
+
+    const sizeReloaded = await mainJs(`(async () => {
+      await reloadData();
+      return {
+        data: DATA.pet.size,
+        slider: document.getElementById('pet-size').value,
+        label: document.getElementById('pet-size-value').textContent
+      };
+    })()`);
+    const sizeReloadDisk = store.load();
+    check('после перечитывания данных ползунок показывает сохранённый размер',
+      sizeReloaded.data === 150 && sizeReloaded.slider === '150' &&
+      sizeReloaded.label === '150%' && sizeReloadDisk.pet.size === 150,
+      { ui: sizeReloaded, diskSize: sizeReloadDisk.pet.size });
+
+    await mainJs(`(() => {
+      const input = document.getElementById('pet-size');
+      input.value = '240';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      return true;
+    })()`);
+    const sizeMaxed = await waitFor(async () => await petJs(`(async () => {
+      const hello = await window.keeper.petHello();
+      return Math.abs(hello.sizePhys - ${sizeBefore.sizePhys * 2}) < 0.02;
+    })()`), 4000);
+    const afterMax = await petJs(sizeProbe);
+    const maxLabel = await mainJs(`document.getElementById('pet-size-value').textContent`);
+    const maxInside = afterMax.left >= -1 && afterMax.top >= -1 &&
+      afterMax.right <= afterMax.viewW + 1 && afterMax.bottom <= afterMax.viewH + 1;
+    check('ползунок ограничен 200% и большой питомец остаётся в пределах стола',
+      sizeMaxed && maxLabel === '200%' && maxInside &&
+      Math.abs(afterMax.cssWidth - sizeBefore.cssWidth * 2) < 0.6,
+      { afterMax, maxLabel, maxInside });
+
+    let overlayPreviewError = '';
+    try {
+      await petJs(`window.keeper.petPreviewSize(50); true`);
+    } catch (err) {
+      overlayPreviewError = String(err && err.message ? err.message : err);
+    }
+    await wait(250);
+    const afterOverlayHack = await petJs(`(async () => (await window.keeper.petHello()).sizePhys)()`);
+    check('подложка не может сама менять размер питомца',
+      Math.abs(afterOverlayHack - sizeBefore.sizePhys * 2) < 0.02,
+      { afterOverlayHack, overlayPreviewError });
+
+    await mainJs(`(() => {
+      const input = document.getElementById('pet-size');
+      input.value = '100';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    })()`);
+    const sizeReset = await waitFor(async () => await petJs(`(async () => {
+      const hello = await window.keeper.petHello();
+      return Math.abs(hello.sizePhys - ${sizeBefore.sizePhys}) < 0.02;
+    })()`), 4000);
+    const resetSaved = await waitFor(async () => {
+      const disk = store.load();
+      return !!(disk && disk.pet && disk.pet.size === 100);
+    }, 3000);
+    check('размер возвращается к 100% и сохраняется', sizeReset && resetSaved,
+      { diskSize: (store.load() || {}).pet });
+
+    // Снимок подложки: свой питомец без встроенного под ним.
+    shotOverlay = path.join(os.tmpdir(), 'keeper_pets_overlay.png');
+    const shotHello = await petJs(`window.keeper.petHello()`);
+    const overlayEntries = getPetWindows() || [];
+    const overlayEntry = overlayEntries.find((entry) => {
+      const work = entry && entry.info && entry.info.work;
+      if (!work) return false;
+      const cx = shotHello.physX + shotHello.sizePhys / 2;
+      const cy = shotHello.physY + shotHello.sizePhys / 2;
+      return cx >= work.x && cx < work.x + work.width && cy >= work.y && cy < work.y + work.height;
+    }) || overlayEntries[0] || null;
+    if (overlayEntry && !overlayEntry.win.isDestroyed()) {
+      await petJs(`(() => { touch(); setSitting(false); setWalking(false); refreshPetSprite(); return true; })()`);
+      await wait(250);
+      const info = overlayEntry.info;
+      const scale = info.scale || 1;
+      const bounds = overlayEntry.win.getBounds();
+      const left = Math.max(0, Math.floor((shotHello.physX - info.work.x) / scale));
+      const top = Math.max(0, Math.floor((shotHello.physY - info.work.y) / scale));
+      const right = Math.min(bounds.width, Math.ceil((shotHello.physX + shotHello.sizePhys - info.work.x) / scale));
+      const bottom = Math.min(bounds.height, Math.ceil((shotHello.physY + shotHello.sizePhys - info.work.y) / scale));
+      if (right > left && bottom > top) {
+        const image = await overlayEntry.win.webContents.capturePage({
+          x: left, y: top, width: right - left, height: bottom - top
+        });
+        fs.writeFileSync(shotOverlay, image.toPNG());
+      }
+    }
+
+    if (walkWasEnabled) {
+      await mainJs(`(async () => {
+        const item = DATA.settings.find((setting) => setting && setting.key === 'desktop');
+        if (item) item.enabled = true;
+        await saveDataNow();
+        return true;
+      })()`);
+    }
+    await mainJs(`document.querySelector('[data-screen="pets"]').click(); true`);
+
+    // --- 4. Переключение и удаление ---
     const clickedRyzhik = await clickInCard('Рыжик', '.pet-choose');
     const switchedToRyzhik = await waitFor(async () => await mainJs(`(() => {
       const pet = DATA.pets.find((item) => item && item.current);
@@ -2399,18 +2606,20 @@ async function runPetsTest({ mainWindow, app, store, getPetWindows }) {
 
     const overlayBack = await waitFor(async () => await petJs(`(() => {
       const pet = document.getElementById('pet');
+      const builtin = document.getElementById('pet-builtin');
       return !pet.classList.contains('custom-pet') &&
-        !document.getElementById('pet-builtin').hidden &&
+        !builtin.hasAttribute('hidden') && getComputedStyle(builtin).display !== 'none' &&
         Array.from(document.querySelectorAll('.pet-img')).every((img) => img.hidden);
     })()`), 5000);
     const overlayBackState = await petJs(`({
       custom: document.getElementById('pet').classList.contains('custom-pet'),
-      builtinHidden: document.getElementById('pet-builtin').hidden,
+      builtinHidden: getComputedStyle(document.getElementById('pet-builtin')).display === 'none',
+      builtinAttr: document.getElementById('pet-builtin').hasAttribute('hidden'),
       baseSrc: document.getElementById('pet-img-base').getAttribute('src') || '',
       bubbleName: document.getElementById('bubble-name').textContent
     })`);
     check('после удаления на столе снова встроенный питомец',
-      overlayBack && !overlayBackState.custom && !overlayBackState.builtinHidden &&
+      overlayBack && !overlayBackState.custom && !overlayBackState.builtinHidden && !overlayBackState.builtinAttr &&
       overlayBackState.baseSrc === '' && overlayBackState.bubbleName.indexOf('Тим') === 0, overlayBackState);
 
     const ryzhikDir = path.join(petsRoot, created.id);

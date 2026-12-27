@@ -331,7 +331,9 @@ function showPetLayer(action) {
   if (action === activePetAction) return;
   activePetAction = action;
   const custom = action !== 'builtin';
-  if (petBuiltin) petBuiltin.hidden = custom;
+  // У SVG нет свойства hidden: присваивание создаёт поле, а атрибут не ставит,
+  // и встроенный питомец остаётся виден под картинкой своего питомца.
+  if (petBuiltin) petBuiltin.toggleAttribute('hidden', custom);
   for (const key of Object.keys(PET_IMG)) {
     const img = PET_IMG[key];
     if (!img) continue;
@@ -389,7 +391,7 @@ function applyPetSkin() {
     petEl.classList.toggle('has-' + name, custom && has(name));
   }
   if (petBuiltin) {
-    petBuiltin.hidden = custom;
+    petBuiltin.toggleAttribute('hidden', custom);
     if (currentPet && currentPet.name) petBuiltin.setAttribute('aria-label', currentPet.name);
   }
 

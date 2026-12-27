@@ -202,6 +202,19 @@
     </div>
 
     <div class="card">
+      <div class="block-title">Размер питомца на столе</div>
+      <div class="pet-size-row">
+        <label class="pet-size-label" for="pet-size">Размер</label>
+        <input class="pet-size-range" id="pet-size" type="range" min="50" max="200" step="10" value="100"
+               aria-describedby="pet-size-hint">
+        <span class="pet-size-value" id="pet-size-value">100%</span>
+      </div>
+      <div class="ai-hint" id="pet-size-hint">
+        От 50% до 200%. Картинка растягивается, поэтому в большом размере может выглядеть мягче.
+      </div>
+    </div>
+
+    <div class="card">
       <div class="block-title">Нейросеть</div>
       <div class="ai-form">
         <div class="ai-modes" role="radiogroup" aria-label="Режим нейросети">

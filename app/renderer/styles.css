@@ -344,6 +344,10 @@ select.form-input{cursor:pointer}
 }
 .switch input:checked + span{background:var(--green)}
 .switch input:checked + span:before{transform:translateX(18px)}
+.pet-size-row{display:flex;align-items:center;gap:12px;margin:2px 0 8px}
+.pet-size-label{font-size:13px;color:var(--muted);font-weight:600;flex:0 0 auto}
+.pet-size-range{flex:1;min-width:0;accent-color:var(--green);cursor:pointer}
+.pet-size-value{min-width:46px;text-align:right;font-size:13px;font-variant-numeric:tabular-nums;color:var(--ink)}
 .export-box{
   margin-top:16px;display:flex;align-items:center;justify-content:space-between;gap:12px;
   background:var(--green-soft);border-radius:12px;padding:14px 16px;font-size:13.5px;

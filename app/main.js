@@ -108,8 +108,32 @@ function createMainWindow() {
 // и не мелькает: две подложки показывают свои половины питомца в одних и тех
 // же физических координатах.
 const PET_SIZE = 150; // размер питомца в DIP монитора с масштабом 100%
+const PET_SIZE_MIN = 50;   // ползунок размера в настройках, проценты
+const PET_SIZE_MAX = 200;
+const PET_SIZE_DEFAULT = 100;
 const PET_MARGIN_RIGHT = 24; // DIP от правого края
 const PET_MARGIN_BOTTOM = 12; // DIP от нижнего края
+
+// Размер из data.pet.size: проценты от обычных 150 DIP, шаг 10.
+function normalizePetSize(value) {
+  if (value === null || value === '' || typeof value === 'boolean') return PET_SIZE_DEFAULT;
+  const number = Number(value);
+  if (!Number.isFinite(number)) return PET_SIZE_DEFAULT;
+  const stepped = Math.round(number / 10) * 10;
+  return Math.max(PET_SIZE_MIN, Math.min(PET_SIZE_MAX, stepped));
+}
+
+// Физический размер питомца одинаков на всех мониторах и следует масштабу
+// основного: 100% — как раньше, 150 DIP на основном мониторе.
+function petSizePhysFromPercent(value) {
+  const primary = displayInfo(screen.getPrimaryDisplay());
+  const percent = normalizePetSize(value);
+  return PET_SIZE * primary.scale * percent / 100;
+}
+
+function petSizePhysFor(data) {
+  return petSizePhysFromPercent(data && data.pet ? data.pet.size : PET_SIZE_DEFAULT);
+}
 
 // Ходьба: 50 DIP/с, как раньше, но ведёт её requestAnimationFrame в окне
 // монитора дробными пикселями — шаги не привязаны к таймеру главного процесса.
@@ -381,6 +405,45 @@ function movePet(px, py, allowStraddle) {
   const pos = clampPetPos(x, y, allowStraddle === true);
   applyPetState(pos);
   broadcastLayout();
+}
+
+// Сменить размер питомца на столе. Ноги остаются на месте, центр по
+// горизонтали — тоже; если новый размер не влезает, зажимаем в рабочий стол.
+// Во время шага/перетаскивания/доводки сначала аккуратно останавливаем их,
+// иначе запоздалый отчёт подложки вернул бы старую позицию.
+function setPetSizePhys(nextSize) {
+  if (!Number.isFinite(nextSize) || nextSize <= 0) return false;
+  const oldSize = petState.sizePhys;
+  if (oldSize && Math.abs(nextSize - oldSize) < 0.001) return false;
+  if (!oldSize) {
+    petState.sizePhys = nextSize;
+    return true;
+  }
+  if (petState.settleTimer) {
+    clearTimeout(petState.settleTimer);
+    petState.settleTimer = null;
+  }
+  petState.settling = false;
+  petState.settleMousePhys = null;
+  if (petState.moving) {
+    stopWalk();
+    petState.walkToken += 1; // запоздалый отчёт шага пришёл бы со старой точкой
+    petState.pauseUntil = Date.now() + 1500;
+  }
+  if (petState.dragging) cancelPetDrag();
+
+  const centerX = petState.physX + oldSize / 2;
+  const bottom = petState.physY + oldSize;
+  petState.sizePhys = nextSize;
+  if (!petEntries.length) return true;
+
+  const pos = clampPetPos(centerX - nextSize / 2, bottom - nextSize, false);
+  applyPetState(pos);
+  broadcastLayout();
+  syncRealMouse();
+  console.log('PET: size=' + Math.round(nextSize) + ' x=' + Math.round(petState.physX) +
+    ' y=' + Math.round(petState.physY));
+  return true;
 }
 
 // Экранные DIP-координаты события мыши в окне-подложке → физические пиксели.
@@ -694,18 +757,20 @@ function createOverlay(display) {
 // Создать подложки на все мониторы и запустить планировщик ходьбы.
 function createPetWindows() {
   const primary = displayInfo(screen.getPrimaryDisplay());
-  petState.sizePhys = PET_SIZE * primary.scale;
+  const saved = store.load();
+  petState.sizePhys = petSizePhysFor(saved);
+  const petDip = petState.sizePhys / primary.scale;
   petState.physX = primary.work.x + primary.work.width -
-    (PET_MARGIN_RIGHT + PET_SIZE) * primary.scale;
+    (PET_MARGIN_RIGHT + petDip) * primary.scale;
   petState.physY = primary.work.y + primary.work.height -
-    (PET_MARGIN_BOTTOM + PET_SIZE) * primary.scale;
+    (PET_MARGIN_BOTTOM + petDip) * primary.scale;
   applyPetState({ x: petState.physX, y: petState.physY, info: primary });
 
   for (const display of screen.getAllDisplays()) createOverlay(display);
 
   // Первые секунды питомец стоит, потом начинает ходить (если не выключено
   // в настройках).
-  petState.walking = walkingEnabled(store.load());
+  petState.walking = walkingEnabled(saved);
   petState.moving = false;
   petState.stoppedByHover = false;
   petState.stoppedByBubble = false;
@@ -1064,6 +1129,8 @@ app.whenReady().then(() => {
     // Настройка «Питомец ходит по рабочему столу» действует сразу.
     petState.walking = walkingEnabled(data);
     if (!petState.walking && petState.moving) stopWalk();
+    // Размер питомца из настроек применяется сразу на всех мониторах.
+    setPetSizePhys(petSizePhysFor(data));
 
     notifyDataChanged(event.sender);
     return true;
@@ -1397,6 +1464,13 @@ app.whenReady().then(() => {
   ipcMain.on('pet:open-main', () => {
     console.log('PET: open main window');
     openMainWindow('chat');
+  });
+
+  // Живой показ размера, пока двигают ползунок в настройках. Менять размер
+  // может только основное окно: подложка на столе не должна сама себя менять.
+  ipcMain.on('pet:set-size', (event, value) => {
+    if (!isMainSender(event)) return;
+    setPetSizePhys(petSizePhysFromPercent(value));
   });
 
   // Перетаскивание: окна-подложки стоят на месте, поэтому координаты

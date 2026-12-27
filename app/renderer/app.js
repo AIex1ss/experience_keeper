@@ -1595,6 +1595,53 @@ function renderSettings() {
     rows.append(row);
   }
   applyTheme();
+  renderPetSize();
+}
+
+// Размер питомца на столе: проценты от обычных 150 DIP, шаг 10.
+const PET_SIZE_MIN = 50;
+const PET_SIZE_MAX = 200;
+const PET_SIZE_DEFAULT = 100;
+
+function normalizePetSize(value) {
+  if (value === null || value === '' || typeof value === 'boolean') return PET_SIZE_DEFAULT;
+  const number = Number(value);
+  if (!Number.isFinite(number)) return PET_SIZE_DEFAULT;
+  const stepped = Math.round(number / 10) * 10;
+  return Math.max(PET_SIZE_MIN, Math.min(PET_SIZE_MAX, stepped));
+}
+
+function renderPetSize() {
+  const input = document.getElementById('pet-size');
+  const label = document.getElementById('pet-size-value');
+  if (!input) return;
+  const value = normalizePetSize(DATA && DATA.pet ? DATA.pet.size : PET_SIZE_DEFAULT);
+  input.value = String(value);
+  if (label) label.textContent = value + '%';
+}
+
+function wirePetSize() {
+  const input = document.getElementById('pet-size');
+  if (!input) return;
+  input.addEventListener('input', () => {
+    const value = normalizePetSize(input.value);
+    if (!DATA.pet) DATA.pet = {};
+    DATA.pet.size = value;
+    renderPetSize();
+    // Пока двигают ползунок, показываем размер сразу, не дожидаясь записи.
+    if (window.keeper && typeof window.keeper.petPreviewSize === 'function') {
+      window.keeper.petPreviewSize(value);
+    }
+    saveSoon();
+  });
+  input.addEventListener('change', () => {
+    // Отпустили ползунок — сразу сохраняем на диск, чтобы размер не потерялся.
+    if (window.keeper) {
+      if (!DATA.pet) DATA.pet = {};
+      DATA.pet.size = normalizePetSize(input.value);
+      saveDataNow();
+    }
+  });
 }
 
 /* ================= настройки нейросети ================= */
@@ -2063,6 +2110,12 @@ async function boot() {
         DATA.theme = DEFAULT_DATA.theme;
         migrated = true;
       }
+      if (!DATA.pet || typeof DATA.pet !== 'object') DATA.pet = JSON.parse(JSON.stringify(DEFAULT_DATA.pet));
+      const petSize = normalizePetSize(DATA.pet.size);
+      if (DATA.pet.size !== petSize) {
+        DATA.pet.size = petSize;
+        migrated = true;
+      }
       // Старый файл не знает про настройки нейросети — добавляем образец.
       // Ключ сюда не входит: он лежит отдельно в зашифрованном виде.
       if (!DATA.ai || typeof DATA.ai !== 'object') {
@@ -2124,6 +2177,7 @@ async function boot() {
   wireCapsule();
   wirePets();
   wireTheme();
+  wirePetSize();
   wireAiSettings();
   wireGuide();
   renderAll();

@@ -79,6 +79,8 @@ contextBridge.exposeInMainWorld('keeper', {
   onCancelDrag: (callback) => ipcRenderer.on('pet:cancel-drag', () => callback()),
   petPos: (point) => ipcRenderer.send('pet:pos', point),
   petWalkEnd: (point) => ipcRenderer.send('pet:walk-end', point),
+  // Живой показ размера питомца, пока двигают ползунок в настройках.
+  petPreviewSize: (percent) => ipcRenderer.send('pet:set-size', percent),
 
   // Перетаскивание питомца мышью: подложки стоят на месте, поэтому передаём
   // экранные координаты события (главный процесс переводит их в физические
