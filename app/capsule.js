@@ -10,6 +10,11 @@
 // Ничего не шифруется: капсула — обычный zip, человек может её открыть.
 
 const JSZip = require('jszip');
+const i18n = require('./i18n');
+
+function tr(source, vars, lang) {
+  return i18n.translate(lang, source, vars);
+}
 
 const FORMAT = 'experience-keeper-capsule';
 const SCHEMA_VERSION = 1;
@@ -19,9 +24,8 @@ const MONTHS = [
   'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'
 ];
 
-function dateText(iso) {
-  const d = new Date(iso);
-  return d.getDate() + ' ' + MONTHS[d.getMonth()] + ' ' + d.getFullYear();
+function dateText(iso, lang) {
+  return i18n.formatLongDate(iso, lang);
 }
 
 // Какой раздел записей берёт раздел капсулы. Нужно для файлов, сохранённых
@@ -48,7 +52,7 @@ function fileKey(section, index) {
 }
 
 // Что войдёт, а что останется за бортом.
-function collect(data) {
+function collect(data, lang) {
   const sections = [];
   const skipped = [];
 
@@ -62,7 +66,7 @@ function collect(data) {
 
     if (!section.enabled) {
       if (records.length) {
-        skipped.push({ name: name, reason: 'раздел выключен', records: records.length });
+        skipped.push({ name: name, reason: tr('раздел выключен', null, lang), records: records.length });
       }
       return;
     }
@@ -87,44 +91,48 @@ function recordLine(record) {
   });
 }
 
-function digestText(data, sections, createdIso) {
+function digestText(data, sections, createdIso, lang) {
   const lines = [];
+  const petName = data.pet && data.pet.name ? i18n.petName(data, lang) : '—';
 
-  lines.push('# Капсула опыта');
+  lines.push('# ' + tr('Капсула опыта', null, lang));
   lines.push('');
-  lines.push('Создана: ' + dateText(createdIso));
-  lines.push('Питомец: ' + (data.pet && data.pet.name ? data.pet.name : '—'));
-  lines.push('Собрано приложением «Хранитель опыта».');
+  lines.push(tr('Создана: {date}', { date: dateText(createdIso, lang) }, lang));
+  lines.push(tr('Питомец: {name}', { name: petName }, lang));
+  lines.push(tr('Собрано приложением «Хранитель опыта».', null, lang));
   lines.push('');
-  lines.push('Права: все права сохранены. Капсула передана владельцем,');
-  lines.push('использовать её можно только в тех пределах, которые он разрешил.');
+  lines.push(tr('Права: все права сохранены. Капсула передана владельцем,', null, lang));
+  lines.push(tr('использовать её можно только в тех пределах, которые он разрешил.', null, lang));
   lines.push('');
 
   const total = sections.reduce((sum, s) => sum + s.records.length, 0);
   if (!total) {
-    lines.push('В капсуле нет записей: ни одна запись не отмечена «делиться»');
-    lines.push('или все разделы выключены.');
+    lines.push(tr('В капсуле нет записей: ни одна запись не отмечена «делиться»', null, lang));
+    lines.push(tr('или все разделы выключены.', null, lang));
     return lines.join('\n') + '\n';
   }
 
   for (const section of sections) {
     if (!section.records.length) continue;
 
-    lines.push('## ' + section.name);
+    lines.push('## ' + i18n.capsuleSectionName(section, lang));
     lines.push('');
 
     for (const record of section.records) {
-      lines.push('### ' + record.title);
+      lines.push('### ' + i18n.recordTitle(record, lang));
       lines.push('');
 
       // Даты и источника может не быть — пустая строка «_ · _» выглядит поломкой.
-      const meta = [record.date, record.source].filter((part) => part).join(' · ');
+      const meta = [
+        i18n.localizeDate(record.date, lang),
+        i18n.sourceLabel(record.source, lang)
+      ].filter((part) => part).join(' · ');
       if (meta) {
         lines.push('_' + meta + '_');
         lines.push('');
       }
 
-      lines.push(record.body);
+      lines.push(i18n.recordBody(record, lang));
       lines.push('');
     }
   }
@@ -159,18 +167,21 @@ function buildManifest(data, sections, createdIso) {
 }
 
 // Собирает архив и возвращает его в памяти: где сохранять — решает вызывающий.
-async function buildCapsule(data) {
+async function buildCapsule(data, options) {
+  const lang = options && options.language !== undefined
+    ? options.language
+    : i18n.getLanguage();
   if (!data || !Array.isArray(data.records) || !Array.isArray(data.capsule)) {
-    throw new Error('нет данных для капсулы');
+    throw new Error(tr('нет данных для капсулы', null, lang));
   }
 
   const createdIso = new Date().toISOString();
-  const { sections, skipped } = collect(data);
+  const { sections, skipped } = collect(data, lang);
   const manifest = buildManifest(data, sections, createdIso);
 
   const zip = new JSZip();
   zip.file('manifest.json', JSON.stringify(manifest, null, 2));
-  zip.file('digest.md', digestText(data, sections, createdIso));
+  zip.file('digest.md', digestText(data, sections, createdIso, lang));
 
   for (const section of sections) {
     if (!section.records.length) continue;

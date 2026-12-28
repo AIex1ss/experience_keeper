@@ -18,16 +18,37 @@ const STAGES = [
 ];
 
 const ACTION_WORDS = [
+  // Русские слова — как раньше, дальше слова других языков интерфейса:
   'сначала', 'потом', 'затем', 'делать', 'сообщать', 'проверять', 'проверк',
   'вынести', 'вынес', 'беру', 'брать', 'не смешивать', 'правило', 'вывод',
-  'отдельным', 'отдельно', 'сразу'
+  'отдельным', 'отдельно', 'сразу',
+  // English
+  'first', 'then', 'afterwards', 'do', 'report', 'tell', 'check', 'verify',
+  'separate', 'rule', 'conclusion', 'immediately', 'right away', 'before',
+  // Español
+  'primero', 'luego', 'después', 'hacer', 'avisar', 'informar', 'comprobar',
+  'revisar', 'separado', 'por separado', 'regla', 'conclusión', 'inmediatamente',
+  // Deutsch
+  'zuerst', 'dann', 'danach', 'machen', 'melden', 'berichten', 'prüfen',
+  'überprüfen', 'getrennt', 'regel', 'schlussfolgerung', 'sofort',
+  // 中文
+  '先', '然后', '再', '做', '告知', '报告', '检查', '核对', '分开', '单独',
+  '规则', '结论', '立即', '马上'
 ];
 
 function wordsOf(text) {
-  return String(text)
-    .toLowerCase()
-    .split(/[^a-zа-яё0-9]+/i)
-    .filter((word) => word.length > 2);
+  const value = String(text).toLowerCase();
+  const out = [];
+  const chunks = value.match(/[\p{Script=Han}]+|[\p{L}\p{N}]+/gu) || [];
+  for (const chunk of chunks) {
+    if (/^[\p{Script=Han}]+$/u.test(chunk)) {
+      // В китайском нет пробелов между словами: для оценки берём каждый иероглиф.
+      for (const char of chunk) out.push(char);
+    } else if (chunk.length > 2) {
+      out.push(chunk);
+    }
+  }
+  return out;
 }
 
 // Сколько осей набирает одна запись в сравнении с остальными.

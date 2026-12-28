@@ -9,6 +9,13 @@
 let DATA = DEFAULT_DATA;
 let saveTimer = null;
 
+// Локализация: русские строки в коде — ключи словарей (см. i18n.js и locales/).
+const I18N = window.KeeperI18n;
+function t(source, vars) { return I18N.t(source, vars); }
+function currentLanguage() { return I18N.normalizeLanguage(DATA && DATA.language); }
+function petDisplayName() { return I18N.petName(DATA); }
+function countText(n, unit) { return I18N.count(n, unit); }
+
 // Свои питомцы: какие ассеты удалось загрузить с диска (id → слоты с data URL).
 const petAssetCache = new Map();
 const PET_SLOTS = [
@@ -32,18 +39,28 @@ function el(tag, className, text) {
   return node;
 }
 
-// Русское склонение: 1 запись, 2 записи, 5 записей.
-function plural(n, forms) {
-  const tail = n % 100;
-  if (tail >= 11 && tail <= 14) return forms[2];
-  const last = n % 10;
-  if (last === 1) return forms[0];
-  if (last >= 2 && last <= 4) return forms[1];
-  return forms[2];
+// Статичная разметка, заголовок окна и подпись в «Разговоре» на текущем языке.
+function applyStaticLanguage() {
+  I18N.applyI18n(document);
+  document.title = t('Хранитель опыта');
+  const hint = document.getElementById('chat-pet-hint');
+  if (hint) hint.textContent = t('{name} спрашивает', { name: petDisplayName() });
+  const select = document.getElementById('language-select');
+  if (select) select.value = currentLanguage();
 }
 
-function countText(n, forms) {
-  return n + ' ' + plural(n, forms);
+// Подсказки и подписи, которые рисует код, а не статичная разметка.
+function applyLanguageUi() {
+  applyStaticLanguage();
+  updateVoiceButton();
+  const f = aiFormElements();
+  const savedOption = f.modelSelect
+    ? f.modelSelect.querySelector('option[data-saved]')
+    : null;
+  if (savedOption) {
+    savedOption.textContent = t('Сохранённая модель — {model}', { model: savedOption.value });
+  }
+  updateAiModeUi();
 }
 
 // Запись на диск с задержкой: 400 мс после последнего изменения.
@@ -76,8 +93,9 @@ function renderSidebar() {
   const xp = PROGRESS.totalXp(DATA.records);
   const stage = PROGRESS.stageFor(xp);
 
-  document.getElementById('side-name').textContent = DATA.pet.name;
-  document.getElementById('side-status').textContent = stage.name + ' · опыт ' + xp;
+  document.getElementById('side-name').textContent = petDisplayName();
+  document.getElementById('side-status').textContent =
+    t('{stage} · опыт {xp}', { stage: t(stage.name), xp: xp });
 }
 
 function wireNav() {
@@ -108,7 +126,7 @@ function petSvg(top, bottom, size) {
   const id = 'petgrad' + svgSeq;
 
   return '<svg viewBox="0 0 200 200" width="' + size + '" height="' + size +
-    '" role="img" aria-label="Питомец">' +
+    '" role="img" aria-label="' + t('Питомец') + '">' +
     '<defs><linearGradient id="' + id + '" x1="0" y1="0" x2="0" y2="1">' +
     '<stop offset="0" stop-color="' + top + '"/>' +
     '<stop offset="1" stop-color="' + bottom + '"/>' +
@@ -132,7 +150,7 @@ function currentPet() {
 
 function petAlbumNames(slots) {
   const have = slots || {};
-  return PET_SLOTS.filter((slot) => have[slot.key]).map((slot) => slot.name.toLowerCase());
+  return PET_SLOTS.filter((slot) => have[slot.key]).map((slot) => t(slot.name).toLowerCase());
 }
 
 // Рисунок питомца в карточке и на экране «Питомец»: у своего — картинка
@@ -144,7 +162,7 @@ function fillPetArt(container, pet, size) {
     const img = document.createElement('img');
     img.className = 'pet-art-img';
     img.src = slots.base;
-    img.alt = pet.name || 'Питомец';
+    img.alt = I18N.petValue(pet, 'name') || t('Питомец');
     img.width = size;
     img.height = size;
     img.draggable = false;
@@ -158,11 +176,15 @@ function renderPet() {
   const xp = PROGRESS.totalXp(DATA.records);
   const stage = PROGRESS.stageFor(xp);
   const pet = currentPet();
+  const quality = document.getElementById('quality');
+  quality.setAttribute('aria-label', t('Качество опыта'));
 
-  document.getElementById('pet-day').textContent = 'день ' + DATA.pet.day;
-  document.getElementById('pet-name').textContent = pet.name || DATA.pet.name;
+  document.getElementById('pet-day').textContent = t('день {n}', { n: DATA.pet.day });
+  document.getElementById('pet-name').textContent = petDisplayName();
   document.getElementById('pet-stage').textContent =
-    stage.name + ' · стадия ' + (stage.index + 1) + ' из ' + stage.total;
+    t('{stage} · стадия {index} из {total}', {
+      stage: t(stage.name), index: stage.index + 1, total: stage.total
+    });
 
   fillPetArt(document.getElementById('pet-portrait'), pet, 132);
 
@@ -173,20 +195,21 @@ function renderPet() {
 
   if (stage.nextFrom === null) {
     bar.style.width = '100%';
-    labelLeft.textContent = 'опыт ' + xp;
-    labelRight.textContent = 'максимальная стадия';
+    labelLeft.textContent = t('опыт {xp}', { xp: xp });
+    labelRight.textContent = t('максимальная стадия');
   } else {
     const width = (xp - stage.from) / (stage.nextFrom - stage.from) * 100;
     bar.style.width = Math.max(2, Math.min(100, Math.round(width))) + '%';
-    labelLeft.textContent = 'опыт ' + xp + ' из ' + stage.nextFrom;
-    labelRight.textContent = 'до ' + stage.nextName + ' — ' + (stage.nextFrom - xp);
+    labelLeft.textContent = t('опыт {xp} из {max}', { xp: xp, max: stage.nextFrom });
+    labelRight.textContent = t('до {next} — {left}', {
+      next: t(stage.nextName), left: stage.nextFrom - xp
+    });
   }
 
-  const quality = document.getElementById('quality');
   quality.innerHTML = '';
   for (const q of PROGRESS.averages(DATA.records)) {
     const row = el('div', 'quality-row');
-    row.append(el('span', '', q.name));
+    row.append(el('span', '', t(q.name)));
     const barBox = el('span', 'bar');
     const fill = el('i');
     fill.style.width = q.value + '%';
@@ -202,15 +225,15 @@ function renderPet() {
   for (const item of PROGRESS.topRecords(DATA.records, 3)) {
     const rec = el('div', 'record');
     const top = el('div', 'record-top');
-    top.append(el('span', 'record-title', item.record.title),
-      el('span', 'tag', 'вес ' + item.score.total + ' из 12'));
+    top.append(el('span', 'record-title', I18N.recordTitle(item.record)),
+      el('span', 'tag', t('вес {score} из 12', { score: item.score.total })));
     rec.append(top, el('div', 'record-body',
-      item.record.section + ' · ' + item.record.date));
+      I18N.sectionLabel(item.record.section) + ' · ' + I18N.localizeDate(item.record.date)));
     growth.append(rec);
   }
 
   if (!DATA.records.length) {
-    growth.append(el('div', 'empty', 'Пока нет записей — расти не из чего.'));
+    growth.append(el('div', 'empty', t('Пока нет записей — расти не из чего.')));
   }
 }
 
@@ -275,13 +298,15 @@ async function choosePet(id) {
   for (const pet of DATA.pets) pet.current = pet.id === id;
   DATA.pet.name = target.name;
   try {
-    if (!(await saveDataNow())) throw new Error('данные не записались на диск');
-    setPetsNote('Текущий питомец — ' + target.name + '.', 'is-ok');
+    if (!(await saveDataNow())) throw new Error(t('данные не записались на диск'));
+    setPetsNote(t('Текущий питомец — {name}.', { name: I18N.petValue(target, 'name') }), 'is-ok');
     renderAll();
   } catch (err) {
     DATA.pets = prevPets;
     DATA.pet.name = prevName;
-    setPetsNote('Не удалось выбрать питомца: ' + (err && err.message ? err.message : String(err)), 'is-error');
+    setPetsNote(t('Не удалось выбрать питомца: {error}', {
+      error: err && err.message ? err.message : String(err)
+    }), 'is-error');
     renderAll();
   }
 }
@@ -320,11 +345,13 @@ async function removeCustomPet(id) {
     }
   }
   try {
-    if (!(await saveDataNow())) throw new Error('данные не записались на диск');
+    if (!(await saveDataNow())) throw new Error(t('данные не записались на диск'));
   } catch (err) {
     DATA.pets = prevPets;
     DATA.pet.name = prevName;
-    setPetsNote('Не удалось удалить питомца: ' + (err && err.message ? err.message : String(err)), 'is-error');
+    setPetsNote(t('Не удалось удалить питомца: {error}', {
+      error: err && err.message ? err.message : String(err)
+    }), 'is-error');
     renderAll();
     return;
   }
@@ -334,13 +361,15 @@ async function removeCustomPet(id) {
   if (window.keeper && typeof window.keeper.petDeleteAssets === 'function') {
     try {
       const result = await window.keeper.petDeleteAssets(id);
-      if (result && result.ok === false) warning = result.error || 'файлы ассетов не удалены';
+      if (result && result.ok === false) warning = result.error || t('файлы ассетов не удалены');
     } catch (err) {
       warning = err && err.message ? err.message : String(err);
     }
   }
   setPetsNote(
-    warning ? 'Питомец удалён, но файлы остались: ' + warning : 'Питомец удалён.',
+    warning
+      ? t('Питомец удалён, но файлы остались: {warning}', { warning: warning })
+      : t('Питомец удалён.'),
     warning ? 'is-error' : 'is-ok'
   );
   renderAll();
@@ -352,7 +381,7 @@ function renderPets() {
 
   const unlocked = DATA.pets.filter((p) => p.unlocked).length;
   document.getElementById('pets-hint').textContent =
-    'открыто: ' + unlocked + ' из ' + DATA.pets.length;
+    t('открыто: {unlocked} из {total}', { unlocked: unlocked, total: DATA.pets.length });
 
   for (const pet of DATA.pets) {
     const card = el('div', 'pet-card');
@@ -364,19 +393,21 @@ function renderPets() {
 
     const top = el('div', 'pet-card-top');
     const badge = pet.current
-      ? el('span', 'badge badge-now', 'ваш питомец')
+      ? el('span', 'badge badge-now', t('ваш питомец'))
       : pet.unlocked
-        ? el('span', 'badge', 'открыт')
-        : el('span', 'badge badge-locked', 'скоро');
-    top.append(el('span', 'pet-card-name', pet.name), badge);
+        ? el('span', 'badge', t('открыт'))
+        : el('span', 'badge badge-locked', t('скоро'));
+    top.append(el('span', 'pet-card-name', I18N.petValue(pet, 'name')), badge);
 
-    const species = pet.custom ? 'Свой питомец' : pet.species + ' · ' + pet.character;
-    let text = pet.text;
+    const species = pet.custom
+      ? t('Свой питомец')
+      : I18N.petValue(pet, 'species') + ' · ' + I18N.petValue(pet, 'character');
+    let text = I18N.petValue(pet, 'text');
     if (pet.custom) {
       const names = petAlbumNames(petAssetCache.get(pet.id));
       text = names.length
-        ? 'Ассеты: ' + names.join(', ') + '.'
-        : 'Ассеты не найдены — показывается запасной вид.';
+        ? t('Ассеты: {names}.', { names: names.join(', ') })
+        : t('Ассеты не найдены — показывается запасной вид.');
     }
     card.append(art, top,
       el('div', 'pet-card-species', species),
@@ -385,7 +416,7 @@ function renderPets() {
     if (pet.unlocked) {
       const actions = el('div', 'pet-card-actions');
       if (!pet.current) {
-        const choose = el('button', 'btn btn-small pet-choose', 'Сделать текущим');
+        const choose = el('button', 'btn btn-small pet-choose', t('Сделать текущим'));
         choose.type = 'button';
         choose.addEventListener('click', () => choosePet(pet.id));
         actions.append(choose);
@@ -393,7 +424,7 @@ function renderPets() {
       if (pet.custom) {
         const armed = petsDeleteArmedId === pet.id;
         const remove = el('button', 'link-btn link-danger pet-delete',
-          armed ? 'Точно удалить?' : 'Удалить');
+          armed ? t('Точно удалить?') : t('Удалить'));
         if (armed) remove.classList.add('armed');
         remove.type = 'button';
         remove.addEventListener('click', () => armDeletePet(pet.id));
@@ -417,7 +448,7 @@ function updatePetDialogSave() {
   const save = document.getElementById('pet-dialog-save');
   if (!save) return;
   save.disabled = petDialogBusy;
-  save.textContent = petDialogBusy ? 'Сохраняю…' : 'Создать питомца';
+  save.textContent = petDialogBusy ? t('Сохраняю…') : t('Создать питомца');
 }
 
 function renderPetDialogSlots() {
@@ -425,6 +456,7 @@ function renderPetDialogSlots() {
   if (!box) return;
   box.innerHTML = '';
   for (const slotDef of PET_SLOTS) {
+    const slotName = t(slotDef.name);
     const asset = petDialogSlots[slotDef.key];
     const row = el('div', 'pet-slot');
     row.dataset.slot = slotDef.key;
@@ -433,7 +465,7 @@ function renderPetDialogSlots() {
     if (asset && asset.dataUrl) {
       const img = document.createElement('img');
       img.src = asset.dataUrl;
-      img.alt = slotDef.name;
+      img.alt = slotName;
       img.draggable = false;
       preview.append(img);
     } else {
@@ -441,19 +473,19 @@ function renderPetDialogSlots() {
     }
 
     const info = el('div', 'pet-slot-info');
-    const name = el('div', 'pet-slot-name', slotDef.name);
-    if (slotDef.required) name.append(el('span', 'pet-slot-required', 'обязательно'));
-    info.append(name, el('div', 'pet-slot-hint', slotDef.hint));
-    info.append(el('div', 'pet-slot-file', asset && asset.filename ? asset.filename : 'Файл не выбран'));
+    const name = el('div', 'pet-slot-name', slotName);
+    if (slotDef.required) name.append(el('span', 'pet-slot-required', t('обязательно')));
+    info.append(name, el('div', 'pet-slot-hint', t(slotDef.hint)));
+    info.append(el('div', 'pet-slot-file', asset && asset.filename ? asset.filename : t('Файл не выбран')));
 
     const actions = el('div', 'pet-slot-actions');
-    const pick = el('button', 'btn btn-small pet-slot-pick', asset ? 'Заменить' : 'Выбрать файл');
+    const pick = el('button', 'btn btn-small pet-slot-pick', asset ? t('Заменить') : t('Выбрать файл'));
     pick.type = 'button';
     pick.dataset.slot = slotDef.key;
     pick.addEventListener('click', () => pickPetAsset(slotDef.key));
     actions.append(pick);
     if (asset) {
-      const clear = el('button', 'link-btn link-danger pet-slot-clear', 'Убрать');
+      const clear = el('button', 'link-btn link-danger pet-slot-clear', t('Убрать'));
       clear.type = 'button';
       clear.addEventListener('click', () => {
         if (petDialogBusy) return;
@@ -473,14 +505,14 @@ async function pickPetAsset(slot) {
   if (petDialogBusy) return;
   showPetFormError('');
   if (!window.keeper || typeof window.keeper.petPickAsset !== 'function') {
-    showPetFormError('Выбор файлов работает только в приложении.');
+    showPetFormError(t('Выбор файлов работает только в приложении.'));
     return;
   }
   try {
     const result = await window.keeper.petPickAsset(slot);
     if (!result || result.canceled) return;
     if (!result.ok) {
-      showPetFormError(result.error || 'Не удалось выбрать файл.');
+      showPetFormError(result.error || t('Не удалось выбрать файл.'));
       return;
     }
     petDialogSlots[slot] = {
@@ -492,7 +524,9 @@ async function pickPetAsset(slot) {
     renderPetDialogSlots();
     updatePetDialogSave();
   } catch (err) {
-    showPetFormError('Не удалось выбрать файл: ' + (err && err.message ? err.message : String(err)));
+    showPetFormError(t('Не удалось выбрать файл: {error}', {
+      error: err && err.message ? err.message : String(err)
+    }));
   }
 }
 
@@ -538,10 +572,10 @@ function closePetDialog() {
 
 async function importPetSet() {
   if (!window.keeper || typeof window.keeper.petPickSet !== 'function') {
-    setPetsNote('Загрузка набора работает только в приложении.', 'is-error');
+    setPetsNote(t('Загрузка набора работает только в приложении.'), 'is-error');
     return;
   }
-  setPetsNote('Выберите папку с набором питомца…', '');
+  setPetsNote(t('Выберите папку с набором питомца…'), '');
   try {
     const result = await window.keeper.petPickSet();
     if (!result || result.canceled) {
@@ -549,7 +583,7 @@ async function importPetSet() {
       return;
     }
     if (!result.ok) {
-      setPetsNote(result.error || 'Не удалось загрузить набор.', 'is-error');
+      setPetsNote(result.error || t('Не удалось загрузить набор.'), 'is-error');
       return;
     }
     setPetsNote('', '');
@@ -558,15 +592,19 @@ async function importPetSet() {
       : '';
     const found = PET_SLOTS
       .filter((slotDef) => result.assets && result.assets[slotDef.key])
-      .map((slotDef) => slotDef.name.toLowerCase());
+      .map((slotDef) => t(slotDef.name).toLowerCase());
     const missing = [];
-    if (!result.assets || !result.assets.base) missing.push('основной ассет «Питомец»');
-    let note = 'Из папки загружено: ' + found.join(', ') + '.';
-    if (missing.length) note += ' Не хватает: ' + missing.join(', ') + ' — добавьте вручную.';
+    if (!result.assets || !result.assets.base) missing.push(t('основной ассет «Питомец»'));
+    let note = t('Из папки загружено: {names}.', { names: found.join(', ') });
+    if (missing.length) {
+      note += t(' Не хватает: {names} — добавьте вручную.', { names: missing.join(', ') });
+    }
     if (Array.isArray(result.unmatched) && result.unmatched.length) {
       const shown = result.unmatched.slice(0, 5).join(', ');
-      const rest = result.unmatched.length > 5 ? ' и ещё ' + (result.unmatched.length - 5) : '';
-      note += ' Не распознаны: ' + shown + rest + '.';
+      const rest = result.unmatched.length > 5
+        ? t(' и ещё {n}', { n: result.unmatched.length - 5 })
+        : '';
+      note += t(' Не распознаны: {names}{rest}.', { names: shown, rest: rest });
     }
     openPetDialog({
       name: folder ? folder.slice(0, 40) : '',
@@ -574,7 +612,9 @@ async function importPetSet() {
       note: note
     });
   } catch (err) {
-    setPetsNote('Не удалось загрузить набор: ' + (err && err.message ? err.message : String(err)), 'is-error');
+    setPetsNote(t('Не удалось загрузить набор: {error}', {
+      error: err && err.message ? err.message : String(err)
+    }), 'is-error');
   }
 }
 
@@ -585,16 +625,16 @@ async function submitPetForm(event) {
   const nameInput = document.getElementById('pet-name-input');
   const name = nameInput ? nameInput.value.trim() : '';
   if (!name) {
-    showPetFormError('Введите имя питомца.');
+    showPetFormError(t('Введите имя питомца.'));
     if (nameInput) nameInput.focus();
     return;
   }
   if (!petDialogSlots.base) {
-    showPetFormError('Добавьте основной ассет «Питомец» — без него питомца не показать.');
+    showPetFormError(t('Добавьте основной ассет «Питомец» — без него питомца не показать.'));
     return;
   }
   if (!window.keeper || typeof window.keeper.petSaveAssets !== 'function') {
-    showPetFormError('Создание питомцев работает только в приложении.');
+    showPetFormError(t('Создание питомцев работает только в приложении.'));
     return;
   }
 
@@ -611,7 +651,7 @@ async function submitPetForm(event) {
   try {
     const assetResult = await window.keeper.petSaveAssets(id, payload);
     if (!assetResult || !assetResult.ok) {
-      throw new Error(assetResult && assetResult.error ? assetResult.error : 'не удалось сохранить ассеты');
+      throw new Error(assetResult && assetResult.error ? assetResult.error : t('не удалось сохранить ассеты'));
     }
     rollbackAssets = true;
 
@@ -633,7 +673,7 @@ async function submitPetForm(event) {
     if (!DATA.pet) DATA.pet = {};
     DATA.pet.name = name;
 
-    if (!(await saveDataNow())) throw new Error('данные не записались на диск');
+    if (!(await saveDataNow())) throw new Error(t('данные не записались на диск'));
     rollbackAssets = false; // питомец уже в data.json, откатывать нечего
 
     const loaded = {};
@@ -645,7 +685,7 @@ async function submitPetForm(event) {
     const dialog = document.getElementById('pet-dialog');
     if (dialog && typeof dialog.close === 'function' && dialog.open) dialog.close();
     else if (dialog) dialog.removeAttribute('open');
-    setPetsNote('Питомец «' + name + '» создан и выбран текущим.', 'is-ok');
+    setPetsNote(t('Питомец «{name}» создан и выбран текущим.', { name: name }), 'is-ok');
     renderAll();
   } catch (err) {
     if (rollbackAssets) {
@@ -656,7 +696,9 @@ async function submitPetForm(event) {
       } catch (ignored) { /* файлы могли не успеть появиться */ }
       renderAll();
     }
-    showPetFormError('Не удалось создать питомца: ' + (err && err.message ? err.message : String(err)));
+    showPetFormError(t('Не удалось создать питомца: {error}', {
+      error: err && err.message ? err.message : String(err)
+    }));
   } finally {
     petDialogBusy = false;
     updatePetDialogSave();
@@ -679,7 +721,7 @@ function wirePets() {
     for (const button of [create, upload]) {
       if (!button) continue;
       button.disabled = true;
-      button.title = 'Свои питомцы работают только в приложении.';
+      button.title = t('Свои питомцы работают только в приложении.');
     }
   } else {
     if (create) create.addEventListener('click', () => openPetDialog());
@@ -732,13 +774,13 @@ function renderChat() {
   }
   for (let i = 0; i < DATA.messages.length; i += 1) {
     const m = DATA.messages[i];
-    addMessage(m.from, m.text, m.time);
+    addMessage(m.from, I18N.messageText(m.text), m.time);
     if (i === memoryAt) scroll.append(buildMemoryCard(sentMemory.query));
   }
 
   if (aiPending) {
-    const name = DATA.pet && DATA.pet.name ? DATA.pet.name : 'Питомец';
-    scroll.append(el('div', 'msg msg-pet msg-typing', name + ' печатает…'));
+    const name = petDisplayName();
+    scroll.append(el('div', 'msg msg-pet msg-typing', t('{name} печатает…', { name: name })));
   } else if (aiNotice) {
     scroll.append(el('div', 'msg msg-note', aiNotice));
   }
@@ -746,10 +788,11 @@ function renderChat() {
   const chips = document.getElementById('chips');
   chips.innerHTML = '';
   for (const text of DATA.chips) {
-    const chip = el('button', 'chip', text);
+    const label = I18N.chipText(text);
+    const chip = el('button', 'chip', label);
     chip.type = 'button';
     chip.addEventListener('click', () => {
-      document.getElementById('chat-input').value = text;
+      document.getElementById('chat-input').value = label;
       document.getElementById('chat-input').focus();
     });
     chips.append(chip);
@@ -757,37 +800,57 @@ function renderChat() {
   scroll.scrollTop = scroll.scrollHeight;
 }
 
+// Поиск по записям идёт по тому, что человек видит на экране: в другом языке
+// образцовые записи и названия разделов переведены только для показа.
+function searchSourceRecords(records, query) {
+  if (!query) return records.slice();
+  if (currentLanguage() === 'ru') return MEMORY.search(records, query);
+  const localized = records.map((record) => I18N.localizedRecord(record));
+  const found = MEMORY.search(localized, query);
+  return found.map((item) => {
+    const index = localized.indexOf(item);
+    return index === -1 ? item : records[index];
+  });
+}
+
+function searchDisplayedRecords(query) {
+  return searchSourceRecords(DATA.records, query);
+}
+
 // Карточка памяти: показывает записи, найденные по словам из вопроса.
 // Это не ответ питомца, а найденное — так и подписано.
 function buildMemoryCard(query) {
   const words = MEMORY.usedWords(query);
-  const results = query ? MEMORY.search(DATA.records, query) : DATA.records;
+  const results = searchDisplayedRecords(query);
 
   const card = el('div', 'memory-card');
   const head = query
-    ? 'Память · ' + countText(results.length, ['запись', 'записи', 'записей'])
-    : 'Память · всё, что помню';
+    ? t('Память · {count}', { count: countText(results.length, 'record') })
+    : t('Память · всё, что помню');
   card.append(el('div', 'memory-head', head));
 
   if (!results.length) {
-    card.append(el('div', 'memory-empty', 'По этим словам ничего не нашлось.'));
+    card.append(el('div', 'memory-empty', t('По этим словам ничего не нашлось.')));
   } else {
     for (const r of results.slice(0, 6)) {
       const item = el('div', 'memory-item');
       const top = el('div', 'memory-top');
-      const tag = el('span', 'tag', r.section);
+      const tag = el('span', 'tag', I18N.sectionLabel(r.section));
       if (r.section === 'Ошибка') tag.classList.add('tag-amber');
-      top.append(el('span', 'memory-title', r.title), tag);
-      item.append(top, el('div', 'memory-body', r.body), el('div', 'memory-foot', r.date));
+      top.append(el('span', 'memory-title', I18N.recordTitle(r)), tag);
+      item.append(top,
+        el('div', 'memory-body', I18N.recordBody(r)),
+        el('div', 'memory-foot', I18N.localizeDate(r.date)));
       card.append(item);
     }
     if (results.length > 6) {
-      card.append(el('div', 'memory-foot', 'и ещё ' + (results.length - 6)));
+      card.append(el('div', 'memory-foot', t('и ещё {n}', { n: results.length - 6 })));
     }
   }
 
   if (words.length) {
-    card.append(el('div', 'memory-foot', 'Искал по словам: ' + words.join(', ')));
+    card.append(el('div', 'memory-foot',
+      t('Искал по словам: {words}', { words: words.join(', ') })));
   }
   return card;
 }
@@ -820,7 +883,7 @@ function wireChat() {
 
     if (!window.keeper) {
       DATA.messages.push({ from: 'user', text: text, time: time });
-      aiNotice = 'Нейросеть работает только в приложении.';
+      aiNotice = t('Нейросеть работает только в приложении.');
       saveSoon();
       return;
     }
@@ -831,7 +894,9 @@ function wireChat() {
       if (!answer || !answer.ok) {
         sentMemory = null;
         aiPending = false;
-        aiNotice = 'Не записалось: ' + (answer && answer.error ? answer.error : 'неизвестная ошибка');
+        aiNotice = t('Не записалось: {error}', {
+          error: answer && answer.error ? answer.error : t('неизвестная ошибка')
+        });
         input.value = text;
         renderChat();
         return;
@@ -843,7 +908,9 @@ function wireChat() {
     } catch (err) {
       sentMemory = null;
       aiPending = false;
-      aiNotice = 'Не записалось: ' + (err && err.message ? err.message : String(err));
+      aiNotice = t('Не записалось: {error}', {
+        error: err && err.message ? err.message : String(err)
+      });
       input.value = text;
       renderChat();
     } finally {
@@ -950,19 +1017,27 @@ function stopVoiceTrackAnimation() {
   setVoiceTrackVisible(false);
 }
 
+function voiceSupported() {
+  return !!(window.keeper && typeof window.keeper.transcribeVoice === 'function' &&
+    typeof window.KeeperVoice !== 'undefined');
+}
+
 function updateVoiceButton() {
   const button = document.getElementById('chat-voice');
   const stop = document.getElementById('voice-stop');
   if (button) {
-    button.disabled = voiceStarting || voiceTranscribing;
+    button.disabled = voiceStarting || voiceTranscribing || !voiceSupported();
     button.classList.toggle('is-busy', voiceStarting || voiceTranscribing);
-    let label = 'Голосовой ввод';
-    let tip = 'Голосовой ввод: записать речь и распознать её в текст';
-    if (voiceStarting) {
-      label = 'Включаю микрофон…';
+    let label = t('Голосовой ввод');
+    let tip = t('Голосовой ввод: записать речь и распознать её в текст');
+    if (!voiceSupported()) {
+      label = t('Голосовой ввод недоступен');
+      tip = t('Голосовой ввод работает только в приложении.');
+    } else if (voiceStarting) {
+      label = t('Включаю микрофон…');
       tip = label;
     } else if (voiceTranscribing) {
-      label = 'Распознаю речь…';
+      label = t('Распознаю речь…');
       tip = label;
     }
     button.setAttribute('aria-label', label);
@@ -977,28 +1052,27 @@ function updateVoiceButton() {
 function voiceErrorMessage(err) {
   const name = err && err.name;
   if (name === 'NotAllowedError' || name === 'SecurityError') {
-    return 'Нет доступа к микрофону — разрешите его в настройках Windows и проверьте, что микрофон подключён.';
+    return t('Нет доступа к микрофону — разрешите его в настройках Windows и проверьте, что микрофон подключён.');
   }
   if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
-    return 'Микрофон не найден — подключите его и попробуйте ещё раз.';
+    return t('Микрофон не найден — подключите его и попробуйте ещё раз.');
   }
   if (name === 'NotReadableError' || name === 'TrackStartError') {
-    return 'Микрофон занят другим приложением — закройте его и попробуйте ещё раз.';
+    return t('Микрофон занят другим приложением — закройте его и попробуйте ещё раз.');
   }
-  return 'Не удалось включить микрофон. Проверьте подключение и разрешение Windows.';
+  return t('Не удалось включить микрофон. Проверьте подключение и разрешение Windows.');
 }
 
 async function startVoiceRecording() {
   if (voiceRecorder || voiceStarting || voiceTranscribing) return;
-  if (!window.keeper || typeof window.keeper.transcribeVoice !== 'function' ||
-      typeof window.KeeperVoice === 'undefined') {
-    setVoiceStatus('Голосовой ввод работает только в приложении.', 'is-error');
+  if (!voiceSupported()) {
+    setVoiceStatus(t('Голосовой ввод работает только в приложении.'), 'is-error');
     return;
   }
 
   voiceStarting = true;
   updateVoiceButton();
-  setVoiceStatus('Включаю микрофон…', '');
+  setVoiceStatus(t('Включаю микрофон…'), '');
   try {
     const recorder = await window.KeeperVoice.startCapture();
     voiceStarting = false;
@@ -1035,23 +1109,25 @@ async function stopVoiceRecording() {
 
   if (!recorded || !recorded.pcm16Base64 || recorded.durationMs < 250) {
     updateVoiceButton();
-    setVoiceStatus('Слишком короткая запись — скажите хотя бы пару слов и нажмите кнопку остановки.', 'is-error');
+    setVoiceStatus(t('Слишком короткая запись — скажите хотя бы пару слов и нажмите кнопку остановки.'), 'is-error');
     return;
   }
 
   voiceTranscribing = true;
   updateVoiceButton();
-  setVoiceStatus('Распознаю речь… При первом запуске скачивается модель (~250 МБ), это может занять пару минут.', '');
+  setVoiceStatus(t('Распознаю речь… При первом запуске скачивается модель (~250 МБ), это может занять пару минут.'), '');
 
   try {
     const result = await window.keeper.transcribeVoice(recorded.pcm16Base64, recorded.sampleRate);
     if (!result || !result.ok) {
-      setVoiceStatus(result && result.error ? result.error : 'Не удалось распознать речь. Попробуйте ещё раз.', 'is-error');
+      setVoiceStatus(result && result.error
+        ? result.error
+        : t('Не удалось распознать речь. Попробуйте ещё раз.'), 'is-error');
       return;
     }
     const text = typeof result.text === 'string' ? result.text.trim() : '';
     if (!text) {
-      setVoiceStatus('Речь не распознана — попробуйте ещё раз.', 'is-error');
+      setVoiceStatus(t('Речь не распознана — попробуйте ещё раз.'), 'is-error');
       return;
     }
 
@@ -1062,10 +1138,10 @@ async function stopVoiceRecording() {
       input.focus();
       input.setSelectionRange(input.value.length, input.value.length);
     }
-    setVoiceStatus('Готово: текст вставлен в поле. Проверьте его и нажмите «Отправить».', 'is-ok');
+    setVoiceStatus(t('Готово: текст вставлен в поле. Проверьте его и нажмите «Отправить».'), 'is-ok');
   } catch (err) {
     console.error('VOICE FAILED', err);
-    setVoiceStatus('Не удалось распознать речь. Попробуйте ещё раз.', 'is-error');
+    setVoiceStatus(t('Не удалось распознать речь. Попробуйте ещё раз.'), 'is-error');
   } finally {
     voiceTranscribing = false;
     updateVoiceButton();
@@ -1091,12 +1167,8 @@ function wireVoice() {
 
   const button = document.getElementById('chat-voice');
   if (!button) return;
-  if (!window.keeper || typeof window.keeper.transcribeVoice !== 'function' ||
-      typeof window.KeeperVoice === 'undefined') {
+  if (!voiceSupported()) {
     updateVoiceButton();
-    button.disabled = true;
-    button.setAttribute('aria-label', 'Голосовой ввод недоступен');
-    button.title = 'Голосовой ввод работает только в приложении.';
     return;
   }
 
@@ -1131,12 +1203,9 @@ let searchText = '';
 let editingId = null; // запись, открытая в форме правки
 let adding = false;   // открыта форма новой записи
 
-const MONTHS_SHORT = ['янв', 'фев', 'мар', 'апр', 'май', 'июн',
-  'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
-
 function todayLabel() {
   const now = new Date();
-  return now.getDate() + ' ' + MONTHS_SHORT[now.getMonth()];
+  return I18N.formatShortDate(now.getDate(), now.getMonth());
 }
 
 let idSeq = 0;
@@ -1165,7 +1234,7 @@ function recordForm(record, onSave, onCancel) {
 
   const title = document.createElement('input');
   title.className = 'form-input';
-  title.placeholder = 'Заголовок';
+  title.placeholder = t('Заголовок');
   title.value = record.title;
 
   const section = document.createElement('select');
@@ -1178,21 +1247,21 @@ function recordForm(record, onSave, onCancel) {
   for (const name of names) {
     const option = document.createElement('option');
     option.value = name;
-    option.textContent = name;
+    option.textContent = I18N.sectionLabel(name);
     if (name === record.section) option.selected = true;
     section.append(option);
   }
 
   const body = document.createElement('textarea');
   body.className = 'form-input form-body';
-  body.placeholder = 'Что запомнить';
+  body.placeholder = t('Что запомнить');
   body.value = record.body;
 
   const error = el('div', 'form-error', '');
 
   const actions = el('div', 'form-actions');
-  const save = el('button', 'btn btn-primary btn-small', 'Сохранить');
-  const cancel = el('button', 'btn btn-small', 'Отмена');
+  const save = el('button', 'btn btn-primary btn-small', t('Сохранить'));
+  const cancel = el('button', 'btn btn-small', t('Отмена'));
   save.type = 'button';
   cancel.type = 'button';
 
@@ -1201,7 +1270,7 @@ function recordForm(record, onSave, onCancel) {
     const newBody = body.value.trim();
     // Пустая запись бесполезна: она ничего не помнит и не даёт опыта.
     if (!newTitle || !newBody) {
-      error.textContent = 'Нужны и заголовок, и текст.';
+      error.textContent = t('Нужны и заголовок, и текст.');
       return;
     }
     onSave({ title: newTitle, body: newBody, section: section.value });
@@ -1223,7 +1292,8 @@ function recordForm(record, onSave, onCancel) {
 function recordIsVisible(record) {
   if (activeSection !== 'Все' && record.section !== activeSection) return false;
   if (!searchText) return true;
-  return MEMORY.search([record], searchText).length > 0;
+  const shown = currentLanguage() === 'ru' ? record : I18N.localizedRecord(record);
+  return MEMORY.search([shown], searchText).length > 0;
 }
 
 // После сохранения запись может оказаться за пределами фильтра или поиска.
@@ -1232,7 +1302,9 @@ function noteIfHidden(record) {
   const note = document.getElementById('records-note');
   note.textContent = recordIsVisible(record)
     ? ''
-    : 'Сохранено: «' + record.title + '» — сейчас не видно: мешает поиск или фильтр.';
+    : t('Сохранено: «{title}» — сейчас не видно: мешает поиск или фильтр.', {
+      title: I18N.recordTitle(record)
+    });
 }
 
 // Форма живёт отдельно от списка. Поиск и фильтр перерисовывают только
@@ -1312,12 +1384,13 @@ function recordCard(r) {
   const rec = el('div', 'record');
 
   const top = el('div', 'record-top');
-  const tag = el('span', 'tag', r.section);
+  const tag = el('span', 'tag', I18N.sectionLabel(r.section));
   if (r.section === 'Ошибка') tag.classList.add('tag-amber');
-  top.append(el('span', 'record-title', r.title), tag);
+  top.append(el('span', 'record-title', I18N.recordTitle(r)), tag);
 
   const foot = el('div', 'record-foot');
-  foot.append(el('span', '', r.date + ' · ' + r.source));
+  foot.append(el('span', '',
+    I18N.localizeDate(r.date) + ' · ' + I18N.sourceLabel(r.source)));
 
   const actions = el('div', 'record-actions');
 
@@ -1329,9 +1402,9 @@ function recordCard(r) {
     r.shareable = box.checked;
     afterChange(false); // список не перерисовываем: галочку только что нажали
   });
-  label.append(box, document.createTextNode(' делиться'));
+  label.append(box, document.createTextNode(' ' + t('делиться')));
 
-  const edit = el('button', 'link-btn', 'Изменить');
+  const edit = el('button', 'link-btn', t('Изменить'));
   edit.type = 'button';
   edit.addEventListener('click', () => {
     editingId = r.id;
@@ -1341,21 +1414,21 @@ function recordCard(r) {
 
   // Удаление в два клика: первый спрашивает, второй удаляет.
   // Через четыре секунды кнопка возвращается в исходное состояние.
-  const remove = el('button', 'link-btn link-danger', 'Удалить');
+  const remove = el('button', 'link-btn link-danger', t('Удалить'));
   remove.type = 'button';
   let armed = false;
   let timer = null;
 
   const disarm = () => {
     armed = false;
-    remove.textContent = 'Удалить';
+    remove.textContent = t('Удалить');
     remove.classList.remove('armed');
   };
 
   remove.addEventListener('click', () => {
     if (!armed) {
       armed = true;
-      remove.textContent = 'Точно удалить?';
+      remove.textContent = t('Точно удалить?');
       remove.classList.add('armed');
       clearTimeout(timer);
       timer = setTimeout(disarm, 4000);
@@ -1375,7 +1448,7 @@ function recordCard(r) {
   actions.append(label, edit, remove);
   foot.append(actions);
 
-  rec.append(top, el('div', 'record-body', r.body), foot);
+  rec.append(top, el('div', 'record-body', I18N.recordBody(r)), foot);
   return rec;
 }
 
@@ -1384,7 +1457,7 @@ function renderFilters() {
   filters.innerHTML = '';
 
   for (const section of SECTIONS) {
-    const chip = el('button', 'filter', section);
+    const chip = el('button', 'filter', I18N.sectionLabel(section));
     chip.type = 'button';
     if (section === activeSection) chip.classList.add('active');
     chip.addEventListener('click', () => {
@@ -1403,8 +1476,7 @@ function renderRecords() {
   document.getElementById('records-note').textContent = '';
 
   const inSection = (r) => activeSection === 'Все' || r.section === activeSection;
-  const found = (searchText ? MEMORY.search(DATA.records, searchText) : DATA.records)
-    .filter(inSection);
+  const found = searchSourceRecords(DATA.records, searchText).filter(inSection);
 
   // Запись, открытая в форме, в списке не показывается: иначе она видна дважды.
   const cards = found.filter((r) => r.id !== editingId);
@@ -1413,16 +1485,16 @@ function renderRecords() {
   if (!cards.length && !editingId) {
     const untouched = !searchText && activeSection === 'Все';
     list.append(el('div', 'empty', untouched
-      ? 'Записей пока нет. Нажмите «Новая запись».'
-      : 'Ничего не найдено.'));
+      ? t('Записей пока нет. Нажмите «Новая запись».')
+      : t('Ничего не найдено.')));
   }
 }
 
 function renderKnowledgeHead() {
   const shareableCount = DATA.records.filter((r) => r.shareable === true).length;
   document.getElementById('knowledge-count').textContent =
-    countText(DATA.records.length, ['запись', 'записи', 'записей']) +
-    ' · ' + countText(shareableCount, ['доступна', 'доступны', 'доступно']) + ' для капсулы';
+    countText(DATA.records.length, 'record') +
+    ' · ' + countText(shareableCount, 'available') + ' ' + t('для капсулы');
 }
 
 function wireKnowledge() {
@@ -1465,16 +1537,16 @@ function updateCapsuleSummary() {
 
   if (chosen === 0) {
     summary.innerHTML = total === 0
-      ? 'Пока нечего выгружать: ни одна запись не отмечена «делиться».'
-      : 'Отмеченные записи есть, но их разделы выключены.';
+      ? t('Пока нечего выгружать: ни одна запись не отмечена «делиться».')
+      : t('Отмеченные записи есть, но их разделы выключены.');
     save.disabled = true;
     return;
   }
 
-  summary.innerHTML =
-    'В капсулу войдёт <b>' + chosen + '</b> из ' +
-    countText(total, ['отмеченной', 'отмеченных', 'отмеченных']) +
-    '. Выжимка <b>digest.md</b> собирается всегда.';
+  summary.innerHTML = t('В капсулу войдёт <b>{chosen}</b> из {marked}. Выжимка <b>digest.md</b> собирается всегда.', {
+    chosen: chosen,
+    marked: countText(total, 'marked')
+  });
   save.disabled = false;
 }
 
@@ -1485,11 +1557,9 @@ function renderCapsule() {
   for (const section of DATA.capsule) {
     const row = el('div', 'cap-row');
 
-    const name = el('span', 'cap-name', section.name);
-    const forms = section.unit === 'файл'
-      ? ['файл', 'файла', 'файлов']
-      : ['запись', 'записи', 'записей'];
-    name.append(el('span', 'cap-count', countText(capsuleCount(section), forms)));
+    const name = el('span', 'cap-name', I18N.capsuleSectionName(section));
+    const unit = section.unit === 'файл' ? 'file' : 'record';
+    name.append(el('span', 'cap-count', countText(capsuleCount(section), unit)));
 
     const label = el('label', 'switch');
     const box = document.createElement('input');
@@ -1514,35 +1584,40 @@ function renderCapsule() {
 function wireCapsule() {
   const button = document.getElementById('capsule-save');
   const result = document.getElementById('capsule-result');
-  const label = button.textContent;
 
   button.addEventListener('click', async () => {
     if (button.disabled) return;
 
     if (!window.keeper) {
-      result.textContent = 'Экспорт работает только в приложении.';
+      result.textContent = t('Экспорт работает только в приложении.');
       return;
     }
 
     button.disabled = true;
-    button.textContent = 'Собираю…';
+    button.textContent = t('Собираю…');
     result.textContent = '';
 
     try {
       const answer = await window.keeper.exportCapsule(DATA);
       if (answer.canceled) {
-        result.textContent = 'Сохранение отменено.';
+        result.textContent = t('Сохранение отменено.');
       } else if (answer.saved) {
-        result.textContent = 'Сохранено: ' + answer.path +
-          ' · записей: ' + answer.records;
+        result.textContent = t('Сохранено: {path} · записей: {records}', {
+          path: answer.path,
+          records: answer.records
+        });
       } else {
-        result.textContent = 'Не получилось: ' + (answer.error || 'неизвестная ошибка');
+        result.textContent = t('Не получилось: {error}', {
+          error: answer.error || t('неизвестная ошибка')
+        });
       }
     } catch (err) {
-      result.textContent = 'Не получилось: ' + (err && err.message ? err.message : err);
+      result.textContent = t('Не получилось: {error}', {
+        error: err && err.message ? err.message : err
+      });
     }
 
-    button.textContent = label;
+    button.textContent = t('Скачать капсулу');
     updateCapsuleSummary(); // вернёт кнопку в нужное состояние
   });
 }
@@ -1591,11 +1666,30 @@ function renderSettings() {
     });
     label.append(box, el('span'));
 
-    row.append(el('span', 'cap-name', setting.name), label);
+    row.append(el('span', 'cap-name', I18N.settingName(setting)), label);
     rows.append(row);
   }
   applyTheme();
   renderPetSize();
+}
+
+// Язык интерфейса: выбор сохраняется в data.json, главный процесс
+// переводит подписи окон и пузыря питомца на новый язык.
+function wireLanguage() {
+  const select = document.getElementById('language-select');
+  if (!select) return;
+  select.value = currentLanguage();
+  select.addEventListener('change', () => {
+    const next = I18N.normalizeLanguage(select.value);
+    DATA.language = next;
+    I18N.setLanguage(next);
+    renderAll();
+    if (window.keeper) {
+      window.keeper.save(DATA).catch((err) => {
+        console.error('SAVE FAILED', err);
+      });
+    }
+  });
 }
 
 // Размер питомца на столе: проценты от обычных 150 DIP, шаг 10.
@@ -1698,19 +1792,21 @@ function updateAiKeyUi() {
   const f = aiFormElements();
   if (!f.key) return;
   const has = aiKeyState.hasKey;
-  f.key.placeholder = has ? 'Ключ сохранён — оставьте пустым, чтобы не менять' : 'Вставьте ключ';
+  f.key.placeholder = has
+    ? t('Ключ сохранён — оставьте пустым, чтобы не менять')
+    : t('Вставьте ключ');
   f.clear.disabled = aiBusy || (!has && !aiKeyState.keyError);
-  f.clear.textContent = clearKeyArmed ? 'Точно очистить?' : 'Очистить ключ';
+  f.clear.textContent = clearKeyArmed ? t('Точно очистить?') : t('Очистить ключ');
 
   let hint = '';
   if (!aiKeyState.encryptionAvailable) {
-    hint = 'Шифрование Windows недоступно — ключ сохранить не получится.';
+    hint = t('Шифрование Windows недоступно — ключ сохранить не получится.');
   } else if (aiKeyState.keyError) {
-    hint = aiKeyState.keyError + ' Введите ключ заново.';
+    hint = t('{error} Введите ключ заново.', { error: aiKeyState.keyError });
   } else if (has) {
-    hint = 'Ключ сохранён и зашифрован средствами Windows.';
+    hint = t('Ключ сохранён и зашифрован средствами Windows.');
   } else {
-    hint = 'Ключ хранится только на этом компьютере в зашифрованном виде.';
+    hint = t('Ключ хранится только на этом компьютере в зашифрованном виде.');
   }
   f.keyHint.textContent = hint;
 }
@@ -1732,7 +1828,7 @@ function setAiModelSelect(value) {
   if (!exists) {
     const option = document.createElement('option');
     option.value = model;
-    option.textContent = 'Сохранённая модель — ' + model;
+    option.textContent = t('Сохранённая модель — {model}', { model: model });
     option.dataset.saved = 'true';
     f.modelSelect.append(option);
   }
@@ -1762,11 +1858,11 @@ function updateAiModeUi() {
   if (f.openrouterModelField) f.openrouterModelField.hidden = custom;
   if (f.customModelField) f.customModelField.hidden = !custom;
   f.model.placeholder = custom
-    ? 'например, llama-3.3-70b-versatile'
+    ? t('например, llama-3.3-70b-versatile')
     : DEFAULT_DATA.ai.model;
   f.modeHint.textContent = custom
-    ? 'Своя: подойдёт любой сервис с OpenAI-совместимым API (OpenRouter, Groq, DeepSeek, локальная Ollama). Адрес и модель обязательны, ключ — если его требует сервис.'
-    : 'Основной: OpenRouter и одна из пяти бесплатных моделей из списка. Ключ создаётся на openrouter.ai → API Keys; пошагово — во вкладке «Инструкция». Без ключа питомец не сможет отвечать. Ошибка 403 обычно значит ограничение доступа из вашей сети или региона (нужен VPN), а 429 — что бесплатная модель перегружена: попробуйте позже или выберите другую.';
+    ? t('Своя: подойдёт любой сервис с OpenAI-совместимым API (OpenRouter, Groq, DeepSeek, локальная Ollama). Адрес и модель обязательны, ключ — если его требует сервис.')
+    : t('Основной: OpenRouter и одна из пяти бесплатных моделей из списка. Ключ создаётся на openrouter.ai → API Keys; пошагово — во вкладке «Инструкция». Без ключа питомец не сможет отвечать. Ошибка 403 обычно значит ограничение доступа из вашей сети или региона (нужен VPN), а 429 — что бесплатная модель перегружена: попробуйте позже или выберите другую.');
   updateAiKeyUi();
 }
 
@@ -1835,26 +1931,26 @@ function collectAiConfig() {
   if (!model) {
     return {
       ok: false,
-      error: mode === 'custom' ? 'Укажите название модели.' : 'Выберите модель из списка.'
+      error: mode === 'custom' ? t('Укажите название модели.') : t('Выберите модель из списка.')
     };
   }
   if (model.length > 200 || /[\r\n]/.test(model)) {
-    return { ok: false, error: 'Название модели слишком длинное или содержит перевод строки.' };
+    return { ok: false, error: t('Название модели слишком длинное или содержит перевод строки.') };
   }
 
   let baseUrl = f.baseUrl.value.trim();
   if (mode === 'custom') {
-    if (!baseUrl) return { ok: false, error: 'Укажите адрес API.' };
+    if (!baseUrl) return { ok: false, error: t('Укажите адрес API.') };
     const normalized = normalizeBaseUrlForForm(baseUrl);
     if (!normalized) {
       return {
         ok: false,
-        error: 'Адрес API должен начинаться с http:// или https:// и не содержать логин или параметры.'
+        error: t('Адрес API должен начинаться с http:// или https:// и не содержать логин или параметры.')
       };
     }
     baseUrl = normalized;
   } else if (baseUrl.length > 500 || /[\r\n]/.test(baseUrl)) {
-    return { ok: false, error: 'Адрес API слишком длинный или содержит перевод строки.' };
+    return { ok: false, error: t('Адрес API слишком длинный или содержит перевод строки.') };
   }
 
   return { ok: true, config: { mode: mode, baseUrl: baseUrl, model: model } };
@@ -1871,22 +1967,24 @@ async function saveAiSettings() {
 
   const key = f.key.value.trim();
   if (key && (key.length > 4096 || /\s/.test(key))) {
-    setAiStatus('Ключ должен быть одной строкой без пробелов и переводов строк.', 'is-error');
+    setAiStatus(t('Ключ должен быть одной строкой без пробелов и переводов строк.'), 'is-error');
     return;
   }
   if (key && !aiKeyState.encryptionAvailable) {
-    setAiStatus('Шифрование Windows недоступно — ключ не сохранён.', 'is-error');
+    setAiStatus(t('Шифрование Windows недоступно — ключ не сохранён.'), 'is-error');
     return;
   }
 
   setAiBusy(true);
-  f.save.textContent = 'Сохраняю…';
+  f.save.textContent = t('Сохраняю…');
   setAiStatus('', '');
   try {
     if (key) {
       const keyResult = await window.keeper.aiSetKey(key);
       if (!keyResult || !keyResult.ok) {
-        setAiStatus(keyResult && keyResult.error ? keyResult.error : 'Не удалось сохранить ключ.', 'is-error');
+        setAiStatus(keyResult && keyResult.error
+          ? keyResult.error
+          : t('Не удалось сохранить ключ.'), 'is-error');
         return;
       }
       f.key.value = '';
@@ -1904,7 +2002,7 @@ async function saveAiSettings() {
     saveTimer = null;
     const saved = await window.keeper.save(DATA);
     if (saved === false) {
-      setAiStatus('Не удалось записать настройки на диск.', 'is-error');
+      setAiStatus(t('Не удалось записать настройки на диск.'), 'is-error');
       return;
     }
     await reloadData();
@@ -1912,17 +2010,19 @@ async function saveAiSettings() {
     if (!aiPending) renderChat();
 
     await refreshAiStatus();
-    let keyNote = ' Ключ не задан — для своей модели без ключа это нормально.';
+    let keyNote = ' ' + t('Ключ не задан — для своей модели без ключа это нормально.');
     if (aiKeyState.hasKey) {
-      keyNote = ' Ключ зашифрован и сохранён.';
+      keyNote = ' ' + t('Ключ зашифрован и сохранён.');
     } else if (checked.config.mode === 'openrouter') {
-      keyNote = ' Ключ пока не задан — без него питомец отвечать не сможет.';
+      keyNote = ' ' + t('Ключ пока не задан — без него питомец отвечать не сможет.');
     }
-    setAiStatus('Настройки сохранены.' + keyNote, 'is-ok');
+    setAiStatus(t('Настройки сохранены.') + keyNote, 'is-ok');
   } catch (err) {
-    setAiStatus('Не удалось сохранить: ' + (err && err.message ? err.message : String(err)), 'is-error');
+    setAiStatus(t('Не удалось сохранить: {error}', {
+      error: err && err.message ? err.message : String(err)
+    }), 'is-error');
   } finally {
-    f.save.textContent = 'Сохранить';
+    f.save.textContent = t('Сохранить');
     setAiBusy(false);
   }
 }
@@ -1937,24 +2037,30 @@ async function testAiConnection() {
   }
   const key = f.key.value.trim();
   if (key && (key.length > 4096 || /\s/.test(key))) {
-    setAiStatus('Ключ должен быть одной строкой без пробелов и переводов строк.', 'is-error');
+    setAiStatus(t('Ключ должен быть одной строкой без пробелов и переводов строк.'), 'is-error');
     return;
   }
 
   setAiBusy(true);
-  f.test.textContent = 'Проверяю…';
-  setAiStatus('Проверяю связь…', '');
+  f.test.textContent = t('Проверяю…');
+  setAiStatus(t('Проверяю связь…'), '');
   try {
     const result = await window.keeper.aiTest(checked.config, key);
     if (result && result.ok) {
-      setAiStatus('Связь есть: модель «' + checked.config.model + '» ответила.', 'is-ok');
+      setAiStatus(t('Связь есть: модель «{model}» ответила.', {
+        model: checked.config.model
+      }), 'is-ok');
     } else {
-      setAiStatus('Не получилось: ' + (result && result.error ? result.error : 'неизвестная ошибка'), 'is-error');
+      setAiStatus(t('Не получилось: {error}', {
+        error: result && result.error ? result.error : t('неизвестная ошибка')
+      }), 'is-error');
     }
   } catch (err) {
-    setAiStatus('Не получилось: ' + (err && err.message ? err.message : String(err)), 'is-error');
+    setAiStatus(t('Не получилось: {error}', {
+      error: err && err.message ? err.message : String(err)
+    }), 'is-error');
   } finally {
-    f.test.textContent = 'Проверить связь';
+    f.test.textContent = t('Проверить связь');
     setAiBusy(false);
   }
 }
@@ -1980,7 +2086,9 @@ async function clearAiKey() {
   try {
     const result = await window.keeper.aiClearKey();
     if (!result || !result.ok) {
-      setAiStatus('Не удалось очистить ключ: ' + (result && result.error ? result.error : 'неизвестная ошибка'), 'is-error');
+      setAiStatus(t('Не удалось очистить ключ: {error}', {
+        error: result && result.error ? result.error : t('неизвестная ошибка')
+      }), 'is-error');
       return;
     }
     f.key.value = '';
@@ -1989,9 +2097,11 @@ async function clearAiKey() {
       aiNotice = '';
       renderChat();
     }
-    setAiStatus('Ключ очищен.', 'is-ok');
+    setAiStatus(t('Ключ очищен.'), 'is-ok');
   } catch (err) {
-    setAiStatus('Не удалось очистить ключ: ' + (err && err.message ? err.message : String(err)), 'is-error');
+    setAiStatus(t('Не удалось очистить ключ: {error}', {
+      error: err && err.message ? err.message : String(err)
+    }), 'is-error');
   } finally {
     setAiBusy(false);
     updateAiKeyUi();
@@ -2007,7 +2117,7 @@ function wireAiSettings() {
     f.save.disabled = true;
     f.test.disabled = true;
     f.clear.disabled = true;
-    setAiStatus('Настройки нейросети работают только в приложении.', 'is-error');
+    setAiStatus(t('Настройки нейросети работают только в приложении.'), 'is-error');
     return;
   }
 
@@ -2050,6 +2160,7 @@ function renderAll() {
   renderCapsule();
   renderPets();
   renderSettings();
+  applyLanguageUi();
 }
 
 // Другое окно (питомец на столе) изменило данные: перечитываем файл, иначе
@@ -2082,6 +2193,7 @@ async function reloadData() {
 
       if (fresh) {
         DATA = fresh;
+        I18N.setLanguage(DATA && DATA.language);
         await refreshCustomAssets();
         renderAll();
       }
@@ -2108,6 +2220,11 @@ async function boot() {
       }
       if (DATA.theme !== 'dark' && DATA.theme !== 'light') {
         DATA.theme = DEFAULT_DATA.theme;
+        migrated = true;
+      }
+      const language = I18N.normalizeLanguage(DATA.language);
+      if (DATA.language !== language) {
+        DATA.language = language;
         migrated = true;
       }
       if (!DATA.pet || typeof DATA.pet !== 'object') DATA.pet = JSON.parse(JSON.stringify(DEFAULT_DATA.pet));
@@ -2167,7 +2284,19 @@ async function boot() {
 
     // «Печатает…» и ошибки нейросети: их присылает главный процесс.
     window.keeper.onAiState((state) => handleAiState(state));
+
+    // Язык сменили в другом окне (или это подтверждение нашего выбора).
+    window.keeper.onLanguageChanged((language) => {
+      const next = I18N.normalizeLanguage(language);
+      DATA.language = next;
+      I18N.setLanguage(next);
+      renderAll();
+    });
+  } else {
+    if (!DATA.language) DATA.language = 'ru';
   }
+
+  I18N.setLanguage(DATA && DATA.language);
 
   await refreshCustomAssets();
   wireNav();
@@ -2178,9 +2307,18 @@ async function boot() {
   wirePets();
   wireTheme();
   wirePetSize();
+  wireLanguage();
   wireAiSettings();
   wireGuide();
   renderAll();
+}
+
+// Язык из --keeper-lang применяем до первого await загрузки данных, чтобы
+// статичные подписи не мелькали русскими на чужом языке.
+if (window.keeper && window.keeper.initialLanguage) {
+  DATA.language = I18N.normalizeLanguage(window.keeper.initialLanguage);
+  I18N.setLanguage(DATA.language);
+  applyStaticLanguage();
 }
 
 boot();

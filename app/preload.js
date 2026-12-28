@@ -3,17 +3,20 @@
 
 const { contextBridge, ipcRenderer } = require('electron');
 
-// Тему главного окна главный процесс передаёт при создании, чтобы не мигало
-// светлым фоном до загрузки data.json.
+// Тему и язык главного окна главный процесс передаёт при создании, чтобы не
+// мигало светлым фоном и русскими подписями до загрузки data.json.
 const themeArg = process.argv.find((arg) => arg.startsWith('--keeper-theme='));
 const initialTheme = themeArg && themeArg.slice('--keeper-theme='.length) === 'dark'
   ? 'dark'
   : 'light';
+const langArg = process.argv.find((arg) => arg.startsWith('--keeper-lang='));
+const initialLanguage = langArg ? langArg.slice('--keeper-lang='.length) : 'ru';
 
 contextBridge.exposeInMainWorld('keeper', {
   version: '0.8.0',
   stage: 'питомец на столе',
   initialTheme: initialTheme,
+  initialLanguage: initialLanguage,
 
   // Проверка --pet-test шлёт события мыши сама; настоящую мышь окно питомца
   // в этом режиме не слушает, иначе курсор на рабочем столе сбивает проверку.
@@ -97,5 +100,8 @@ contextBridge.exposeInMainWorld('keeper', {
   onDataChanged: (callback) => ipcRenderer.on('data:changed', () => callback()),
 
   // Главное окно просят открыть нужный экран.
-  onGoto: (callback) => ipcRenderer.on('goto', (_event, screen) => callback(screen))
+  onGoto: (callback) => ipcRenderer.on('goto', (_event, screen) => callback(screen)),
+
+  // Язык интерфейса сменили в другом окне (основное окно → подложки питомца).
+  onLanguageChanged: (callback) => ipcRenderer.on('i18n:changed', (_event, language) => callback(language))
 });

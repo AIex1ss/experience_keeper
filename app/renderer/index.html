@@ -2,8 +2,18 @@
 <html lang="ru" data-theme="light">
 <head>
 <meta charset="utf-8">
-<title>Хранитель опыта</title>
-<script>if (window.keeper && window.keeper.initialTheme === 'dark') document.documentElement.dataset.theme = 'dark';</script>
+<title data-i18n="Хранитель опыта">Хранитель опыта</title>
+<script src="../locales/en.js"></script>
+<script src="../locales/zh.js"></script>
+<script src="../locales/es.js"></script>
+<script src="../locales/de.js"></script>
+<script src="../i18n.js"></script>
+<script>
+if (window.keeper) {
+  if (window.keeper.initialTheme === 'dark') document.documentElement.dataset.theme = 'dark';
+  window.KeeperI18n.setLanguage(window.keeper.initialLanguage);
+}
+</script>
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -12,19 +22,19 @@
   <div class="brand">
     <div class="brand-mark">◈</div>
     <div>
-      <div class="brand-title">Хранитель опыта</div>
-      <div class="brand-sub">питомец, который учится</div>
+      <div class="brand-title" data-i18n="Хранитель опыта">Хранитель опыта</div>
+      <div class="brand-sub" data-i18n="питомец, который учится">питомец, который учится</div>
     </div>
   </div>
 
   <nav>
-    <button class="nav-item active" data-screen="pet"><span class="nav-icon">◉</span>Питомец</button>
-    <button class="nav-item" data-screen="chat"><span class="nav-icon">✎</span>Разговор</button>
-    <button class="nav-item" data-screen="knowledge"><span class="nav-icon">▤</span>Знания</button>
-    <button class="nav-item" data-screen="capsule"><span class="nav-icon">⬒</span>Капсула</button>
-    <button class="nav-item" data-screen="pets"><span class="nav-icon">❋</span>Питомцы</button>
-    <button class="nav-item" data-screen="settings"><span class="nav-icon">⚙</span>Настройки</button>
-    <button class="nav-item" data-screen="guide"><span class="nav-icon">?</span>Инструкция</button>
+    <button class="nav-item active" data-screen="pet"><span class="nav-icon">◉</span><span data-i18n="Питомец">Питомец</span></button>
+    <button class="nav-item" data-screen="chat"><span class="nav-icon">✎</span><span data-i18n="Разговор">Разговор</span></button>
+    <button class="nav-item" data-screen="knowledge"><span class="nav-icon">▤</span><span data-i18n="Знания">Знания</span></button>
+    <button class="nav-item" data-screen="capsule"><span class="nav-icon">⬒</span><span data-i18n="Капсула">Капсула</span></button>
+    <button class="nav-item" data-screen="pets"><span class="nav-icon">❋</span><span data-i18n="Питомцы">Питомцы</span></button>
+    <button class="nav-item" data-screen="settings"><span class="nav-icon">⚙</span><span data-i18n="Настройки">Настройки</span></button>
+    <button class="nav-item" data-screen="guide"><span class="nav-icon">?</span><span data-i18n="Инструкция">Инструкция</span></button>
   </nav>
 
   <div class="sidebar-foot">
@@ -38,7 +48,7 @@
   <!-- ============ ПИТОМЕЦ ============ -->
   <section class="screen active" id="screen-pet">
     <div class="screen-head">
-      <h1>Питомец</h1>
+      <h1 data-i18n="Питомец">Питомец</h1>
       <span class="hint" id="pet-day"></span>
     </div>
 
@@ -59,13 +69,13 @@
 
     <div class="grid-2">
       <div class="card">
-        <div class="block-title">Качество опыта</div>
+        <div class="block-title" data-i18n="Качество опыта">Качество опыта</div>
         <div class="quality" id="quality"></div>
-        <p class="hint note-line">Питомец растёт от качества, а не от числа сообщений.</p>
+        <p class="hint note-line" data-i18n="Питомец растёт от качества, а не от числа сообщений.">Питомец растёт от качества, а не от числа сообщений.</p>
       </div>
 
       <div class="card">
-        <div class="block-title">Как он вырос</div>
+        <div class="block-title" data-i18n="Как он вырос">Как он вырос</div>
         <div id="growth" class="stack"></div>
       </div>
     </div>
@@ -74,10 +84,10 @@
   <!-- ============ РАЗГОВОР ============ -->
   <section class="screen" id="screen-chat">
     <div class="screen-head">
-      <h1>Разговор</h1>
+      <h1 data-i18n="Разговор">Разговор</h1>
       <div class="head-actions">
-        <span class="hint">Тим спрашивает</span>
-        <button class="btn btn-small" id="memory-all">Что я помню</button>
+        <span class="hint" id="chat-pet-hint"></span>
+        <button class="btn btn-small" id="memory-all" data-i18n="Что я помню">Что я помню</button>
       </div>
     </div>
 
@@ -87,25 +97,29 @@
       <div class="composer">
         <div class="chips" id="chips"></div>
         <div class="composer-pill" id="chat-input-row">
-          <textarea id="chat-input" rows="1" placeholder="Напишите ответ…"></textarea>
-          <div class="voice-track" id="voice-track" role="group" aria-label="Запись голоса" hidden>
+          <textarea id="chat-input" rows="1" placeholder="Напишите ответ…" data-i18n-placeholder="Напишите ответ…"></textarea>
+          <div class="voice-track" id="voice-track" role="group" aria-label="Запись голоса" data-i18n-aria-label="Запись голоса" hidden>
             <span class="voice-dot" aria-hidden="true"></span>
             <div class="voice-wave" id="voice-wave" aria-hidden="true"></div>
             <span class="voice-time" id="voice-time">0:00</span>
           </div>
           <button class="composer-icon-btn voice-btn" id="chat-voice" type="button"
                   title="Голосовой ввод: записать речь и распознать её в текст"
-                  aria-label="Голосовой ввод"><svg viewBox="0 0 24 24" width="22" height="22"
+                  aria-label="Голосовой ввод"
+                  data-i18n-title="Голосовой ввод: записать речь и распознать её в текст"
+                  data-i18n-aria-label="Голосовой ввод"><svg viewBox="0 0 24 24" width="22" height="22"
                   aria-hidden="true" focusable="false"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z"
                   fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path
                   d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6" fill="none" stroke="currentColor"
                   stroke-width="1.8" stroke-linecap="round"/></svg></button>
           <button class="composer-icon-btn voice-stop-btn" id="voice-stop" type="button"
-                  title="Остановить запись" aria-label="Остановить запись" hidden>
+                  title="Остановить запись" aria-label="Остановить запись"
+                  data-i18n-title="Остановить запись" data-i18n-aria-label="Остановить запись" hidden>
             <span class="voice-stop-square" aria-hidden="true"></span>
           </button>
           <button class="composer-icon-btn send-btn" id="chat-send" type="button"
-                  title="Отправить" aria-label="Отправить"><svg viewBox="0 0 24 24" width="22" height="22"
+                  title="Отправить" aria-label="Отправить"
+                  data-i18n-title="Отправить" data-i18n-aria-label="Отправить"><svg viewBox="0 0 24 24" width="22" height="22"
                   aria-hidden="true" focusable="false"><path d="M12 19V5M6.5 10.5 12 5l5.5 5.5"
                   fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"
                   stroke-linejoin="round"/></svg></button>
@@ -118,15 +132,15 @@
   <!-- ============ ЗНАНИЯ ============ -->
   <section class="screen" id="screen-knowledge">
     <div class="screen-head">
-      <h1>Знания</h1>
+      <h1 data-i18n="Знания">Знания</h1>
       <div class="head-actions">
         <span class="hint" id="knowledge-count"></span>
-        <button class="btn btn-small" id="add-record">Новая запись</button>
+        <button class="btn btn-small" id="add-record" data-i18n="Новая запись">Новая запись</button>
       </div>
     </div>
 
     <div class="card card-fill">
-      <input class="search" id="search" placeholder="Поиск по записям…">
+      <input class="search" id="search" placeholder="Поиск по записям…" data-i18n-placeholder="Поиск по записям…">
       <div class="filters" id="filters"></div>
       <div id="record-editor"></div>
       <div class="records-note" id="records-note"></div>
@@ -137,37 +151,35 @@
   <!-- ============ КАПСУЛА ============ -->
   <section class="screen" id="screen-capsule">
     <div class="screen-head">
-      <h1>Капсула опыта</h1>
-      <span class="hint">экспорт для других ИИ</span>
+      <h1 data-i18n="Капсула опыта">Капсула опыта</h1>
+      <span class="hint" data-i18n="экспорт для других ИИ">экспорт для других ИИ</span>
     </div>
 
     <div class="card">
-      <div class="block-title">Что войдёт в файл</div>
+      <div class="block-title" data-i18n="Что войдёт в файл">Что войдёт в файл</div>
       <div id="capsule-rows"></div>
 
       <div class="export-box">
         <span id="capsule-summary"></span>
-        <button class="btn btn-primary" id="capsule-save" disabled>Скачать капсулу</button>
+        <button class="btn btn-primary" id="capsule-save" disabled data-i18n="Скачать капсулу">Скачать капсулу</button>
       </div>
       <div class="capsule-result" id="capsule-result"></div>
     </div>
 
     <div class="card">
-      <div class="block-title">Что внутри файла</div>
-      <p class="hint zero-margin">
-        manifest.json — паспорт: версия, владелец, права · разделы в jsonl ·
-        digest.md — выжимка обычным текстом, её можно вставить в любой чат.
-      </p>
+      <div class="block-title" data-i18n="Что внутри файла">Что внутри файла</div>
+      <p class="hint zero-margin" data-i18n="manifest.json — паспорт: версия, владелец, права · разделы в jsonl · digest.md — выжимка обычным текстом, её можно вставить в любой чат.">manifest.json — паспорт: версия, владелец, права · разделы в jsonl ·
+        digest.md — выжимка обычным текстом, её можно вставить в любой чат.</p>
     </div>
   </section>
 
   <!-- ============ ПИТОМЦЫ ============ -->
   <section class="screen" id="screen-pets">
     <div class="screen-head">
-      <h1>Питомцы</h1>
+      <h1 data-i18n="Питомцы">Питомцы</h1>
       <div class="head-actions">
-        <button class="btn btn-primary btn-small" id="pet-create" type="button">Создать своего питомца</button>
-        <button class="btn btn-small" id="pet-upload-set" type="button">Загрузить набор питомца</button>
+        <button class="btn btn-primary btn-small" id="pet-create" type="button" data-i18n="Создать своего питомца">Создать своего питомца</button>
+        <button class="btn btn-small" id="pet-upload-set" type="button" data-i18n="Загрузить набор питомца">Загрузить набор питомца</button>
       </div>
     </div>
     <div class="pets-meta">
@@ -180,21 +192,36 @@
   <!-- ============ НАСТРОЙКИ ============ -->
   <section class="screen" id="screen-settings">
     <div class="screen-head">
-      <h1>Настройки</h1>
+      <h1 data-i18n="Настройки">Настройки</h1>
     </div>
 
     <div class="card">
-      <div class="block-title">Оформление</div>
-      <div class="theme-choice" role="radiogroup" aria-label="Тема оформления">
+      <div class="block-title" data-i18n="Оформление">Оформление</div>
+      <div class="theme-choice" role="radiogroup" aria-label="Тема оформления" data-i18n-aria-label="Тема оформления">
         <label class="theme-option">
           <input type="radio" name="app-theme" id="theme-light" value="light" checked>
-          <span>Светлая</span>
+          <span data-i18n="Светлая">Светлая</span>
         </label>
         <label class="theme-option">
           <input type="radio" name="app-theme" id="theme-dark" value="dark">
-          <span>Тёмная</span>
+          <span data-i18n="Тёмная">Тёмная</span>
         </label>
       </div>
+    </div>
+
+    <div class="card">
+      <div class="block-title" data-i18n="Язык интерфейса">Язык интерфейса</div>
+      <div class="language-row">
+        <label class="ai-label" for="language-select" data-i18n="Язык">Язык</label>
+        <select class="form-input language-select" id="language-select">
+          <option value="ru">Русский</option>
+          <option value="en">English</option>
+          <option value="zh">简体中文</option>
+          <option value="es">Español</option>
+          <option value="de">Deutsch</option>
+        </select>
+      </div>
+      <div class="ai-hint language-hint" data-i18n="Язык кнопок, подсказок и ответов питомца. Ваши записи и имена не переводятся.">Язык кнопок, подсказок и ответов питомца. Ваши записи и имена не переводятся.</div>
     </div>
 
     <div class="card">
@@ -202,79 +229,80 @@
     </div>
 
     <div class="card">
-      <div class="block-title">Размер питомца на столе</div>
+      <div class="block-title" data-i18n="Размер питомца на столе">Размер питомца на столе</div>
       <div class="pet-size-row">
-        <label class="pet-size-label" for="pet-size">Размер</label>
+        <label class="pet-size-label" for="pet-size" data-i18n="Размер">Размер</label>
         <input class="pet-size-range" id="pet-size" type="range" min="50" max="200" step="10" value="100"
                aria-describedby="pet-size-hint">
         <span class="pet-size-value" id="pet-size-value">100%</span>
       </div>
-      <div class="ai-hint" id="pet-size-hint">
+      <div class="ai-hint" id="pet-size-hint" data-i18n="От 50% до 200%. Картинка растягивается, поэтому в большом размере может выглядеть мягче.">
         От 50% до 200%. Картинка растягивается, поэтому в большом размере может выглядеть мягче.
       </div>
     </div>
 
     <div class="card">
-      <div class="block-title">Нейросеть</div>
+      <div class="block-title" data-i18n="Нейросеть">Нейросеть</div>
       <div class="ai-form">
-        <div class="ai-modes" role="radiogroup" aria-label="Режим нейросети">
+        <div class="ai-modes" role="radiogroup" aria-label="Режим нейросети" data-i18n-aria-label="Режим нейросети">
           <label class="ai-mode">
             <input type="radio" name="ai-mode" id="ai-mode-openrouter" value="openrouter" checked>
-            <span>Основной — бесплатно</span>
+            <span data-i18n="Основной — бесплатно">Основной — бесплатно</span>
           </label>
           <label class="ai-mode">
             <input type="radio" name="ai-mode" id="ai-mode-custom" value="custom">
-            <span>Своя</span>
+            <span data-i18n="Своя">Своя</span>
           </label>
         </div>
 
         <div class="ai-field" id="ai-openrouter-model-field">
-          <label class="ai-label" for="ai-model-select">Модель</label>
+          <label class="ai-label" for="ai-model-select" data-i18n="Модель">Модель</label>
           <select class="form-input" id="ai-model-select">
-            <option value="nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free">NVIDIA Nemotron 3 Nano Omni — бесплатно</option>
-            <option value="openrouter/free">OpenRouter Free Router — автоподбор бесплатной</option>
-            <option value="google/gemma-4-31b-it:free">Google Gemma 4 31B — бесплатно</option>
-            <option value="google/gemma-4-26b-a4b-it:free">Google Gemma 4 26B A4B — бесплатно</option>
-            <option value="z-ai/glm-5.3:free">Z.ai GLM 5.3 — бесплатно</option>
+            <option value="nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free" data-i18n="NVIDIA Nemotron 3 Nano Omni — бесплатно">NVIDIA Nemotron 3 Nano Omni — бесплатно</option>
+            <option value="openrouter/free" data-i18n="OpenRouter Free Router — автоподбор бесплатной">OpenRouter Free Router — автоподбор бесплатной</option>
+            <option value="google/gemma-4-31b-it:free" data-i18n="Google Gemma 4 31B — бесплатно">Google Gemma 4 31B — бесплатно</option>
+            <option value="google/gemma-4-26b-a4b-it:free" data-i18n="Google Gemma 4 26B A4B — бесплатно">Google Gemma 4 26B A4B — бесплатно</option>
+            <option value="z-ai/glm-5.3:free" data-i18n="Z.ai GLM 5.3 — бесплатно">Z.ai GLM 5.3 — бесплатно</option>
           </select>
-          <div class="ai-hint">
+          <div class="ai-hint" data-i18n="Пять бесплатных моделей OpenRouter. Если выбранная перегружена (429) или недоступна из вашей сети (403), выберите другую или попробуйте позже.">
             Пять бесплатных моделей OpenRouter. Если выбранная перегружена (429)
             или недоступна из вашей сети (403), выберите другую или попробуйте позже.
           </div>
         </div>
 
         <div class="ai-field" id="ai-custom-model-field" hidden>
-          <label class="ai-label" for="ai-model">Модель</label>
+          <label class="ai-label" for="ai-model" data-i18n="Модель">Модель</label>
           <input class="form-input" id="ai-model" type="text" spellcheck="false"
-                 autocomplete="off" placeholder="например, llama-3.3-70b-versatile">
+                 autocomplete="off" placeholder="например, llama-3.3-70b-versatile"
+                 data-i18n-placeholder="например, llama-3.3-70b-versatile">
         </div>
 
         <div class="ai-field" id="ai-url-field" hidden>
-          <label class="ai-label" for="ai-base-url">Адрес API</label>
+          <label class="ai-label" for="ai-base-url" data-i18n="Адрес API">Адрес API</label>
           <input class="form-input" id="ai-base-url" type="url" spellcheck="false"
                  autocomplete="off" placeholder="https://api.groq.com/openai/v1">
-          <div class="ai-hint">
+          <div class="ai-hint" data-i18n="OpenAI-совместимый адрес: путь /chat/completions допишется сам. Для локальной модели ключ можно не заполнять.">
             OpenAI-совместимый адрес: путь /chat/completions допишется сам.
             Для локальной модели ключ можно не заполнять.
           </div>
         </div>
 
         <div class="ai-field">
-          <label class="ai-label" for="ai-key">Ключ API</label>
+          <label class="ai-label" for="ai-key" data-i18n="Ключ API">Ключ API</label>
           <input class="form-input" id="ai-key" type="password" spellcheck="false"
-                 autocomplete="new-password" placeholder="Вставьте ключ">
+                 autocomplete="new-password" placeholder="Вставьте ключ" data-i18n-placeholder="Вставьте ключ">
           <div class="ai-hint" id="ai-key-hint"></div>
         </div>
 
         <div class="ai-actions">
-          <button class="btn btn-primary btn-small" id="ai-save" type="button">Сохранить</button>
-          <button class="btn btn-small" id="ai-test" type="button">Проверить связь</button>
-          <button class="btn btn-small" id="ai-clear-key" type="button">Очистить ключ</button>
+          <button class="btn btn-primary btn-small" id="ai-save" type="button" data-i18n="Сохранить">Сохранить</button>
+          <button class="btn btn-small" id="ai-test" type="button" data-i18n="Проверить связь">Проверить связь</button>
+          <button class="btn btn-small" id="ai-clear-key" type="button" data-i18n="Очистить ключ">Очистить ключ</button>
         </div>
 
         <div class="ai-status" id="ai-status"></div>
         <div class="ai-hint" id="ai-mode-hint"></div>
-        <div class="ai-hint">
+        <div class="ai-hint" data-i18n="В нейросеть уходят последние сообщения и найденные записи памяти. Ключ хранится только на этом компьютере в зашифрованном виде и в капсулу не попадает.">
           В нейросеть уходят последние сообщения и найденные записи памяти.
           Ключ хранится только на этом компьютере в зашифрованном виде
           и в капсулу не попадает.
@@ -283,10 +311,10 @@
     </div>
 
     <div class="card">
-      <div class="block-title">Опасная зона</div>
+      <div class="block-title" data-i18n="Опасная зона">Опасная зона</div>
       <div class="cap-row danger-row">
-        <span class="cap-name">Удалить все данные и питомца</span>
-        <button class="btn btn-danger" disabled>Удалить</button>
+        <span class="cap-name" data-i18n="Удалить все данные и питомца">Удалить все данные и питомца</span>
+        <button class="btn btn-danger" disabled data-i18n="Удалить">Удалить</button>
       </div>
     </div>
   </section>
@@ -294,37 +322,37 @@
   <!-- ============ ИНСТРУКЦИЯ ============ -->
   <section class="screen" id="screen-guide">
     <div class="screen-head">
-      <h1>Инструкция</h1>
-      <span class="hint">ключ и VPN</span>
+      <h1 data-i18n="Инструкция">Инструкция</h1>
+      <span class="hint" data-i18n="ключ и VPN">ключ и VPN</span>
     </div>
 
     <div class="card guide-card">
-      <div class="block-title">Токен (ключ) OpenRouter шаг за шагом</div>
-      <div class="guide-warning">
+      <div class="block-title" data-i18n="Токен (ключ) OpenRouter шаг за шагом">Токен (ключ) OpenRouter шаг за шагом</div>
+      <div class="guide-warning" data-i18n-html="&lt;b&gt;Сначала включите VPN.&lt;/b&gt; Из России OpenRouter может не открываться без VPN: вместо ответа приходит ошибка 403 «Access denied by security policy». Включайте VPN до открытия сайта и оставляйте его включённым, пока пользуетесь нейросетью в приложении. Учитывайте также условия самого сервиса OpenRouter.">
         <b>Сначала включите VPN.</b> Из России OpenRouter может не открываться без VPN:
         вместо ответа приходит ошибка 403 «Access denied by security policy».
         Включайте VPN до открытия сайта и оставляйте его включённым, пока пользуетесь
         нейросетью в приложении. Учитывайте также условия самого сервиса OpenRouter.
       </div>
       <ol class="guide-steps">
-        <li><b>Включите VPN</b> и убедитесь, что сайт OpenRouter открывается.</li>
-        <li><b>Откройте <a class="guide-inline-link" href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a></b> и войдите в аккаунт или зарегистрируйтесь.</li>
-        <li>Нажмите <b>Create Key</b> (ключу можно дать любое имя, например «Хранитель»). Скопируйте ключ, который начинается с <code>sk-or-</code>: целиком он показывается только один раз.</li>
-        <li>Вернитесь в приложение: <b>Настройки → Нейросеть → поле «Ключ API»</b>. Вставьте ключ, нажмите <b>Сохранить</b>, затем <b>Проверить связь</b>.</li>
-        <li>Готово. Ключ хранится только на этом компьютере в зашифрованном виде Windows, не попадает в историю, капсулу и логи. Никому его не пересылайте и не вставляйте в чат.</li>
+        <li><b data-i18n="Включите VPN">Включите VPN</b> <span data-i18n="и убедитесь, что сайт OpenRouter открывается.">и убедитесь, что сайт OpenRouter открывается.</span></li>
+        <li><b><span data-i18n="Откройте">Откройте</span> <a class="guide-inline-link" href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a></b> <span data-i18n="и войдите в аккаунт или зарегистрируйтесь.">и войдите в аккаунт или зарегистрируйтесь.</span></li>
+        <li data-i18n-html="Нажмите &lt;b&gt;Create Key&lt;/b&gt; (ключу можно дать любое имя, например «Хранитель»). Скопируйте ключ, который начинается с &lt;code&gt;sk-or-&lt;/code&gt;: целиком он показывается только один раз.">Нажмите <b>Create Key</b> (ключу можно дать любое имя, например «Хранитель»). Скопируйте ключ, который начинается с <code>sk-or-</code>: целиком он показывается только один раз.</li>
+        <li data-i18n-html="Вернитесь в приложение: &lt;b&gt;Настройки → Нейросеть → поле «Ключ API»&lt;/b&gt;. Вставьте ключ, нажмите &lt;b&gt;Сохранить&lt;/b&gt;, затем &lt;b&gt;Проверить связь&lt;/b&gt;.">Вернитесь в приложение: <b>Настройки → Нейросеть → поле «Ключ API»</b>. Вставьте ключ, нажмите <b>Сохранить</b>, затем <b>Проверить связь</b>.</li>
+        <li data-i18n="Готово. Ключ хранится только на этом компьютере в зашифрованном виде Windows, не попадает в историю, капсулу и логи. Никому его не пересылайте и не вставляйте в чат.">Готово. Ключ хранится только на этом компьютере в зашифрованном виде Windows, не попадает в историю, капсулу и логи. Никому его не пересылайте и не вставляйте в чат.</li>
       </ol>
       <div class="guide-actions">
-        <a class="btn btn-primary btn-small guide-link-btn" href="https://openrouter.ai/keys" target="_blank" rel="noopener">Открыть OpenRouter ↗</a>
-        <button class="btn btn-small" id="guide-open-settings" type="button">Перейти в настройки</button>
+        <a class="btn btn-primary btn-small guide-link-btn" href="https://openrouter.ai/keys" target="_blank" rel="noopener" data-i18n="Открыть OpenRouter ↗">Открыть OpenRouter ↗</a>
+        <button class="btn btn-small" id="guide-open-settings" type="button" data-i18n="Перейти в настройки">Перейти в настройки</button>
       </div>
     </div>
 
     <div class="card guide-card">
-      <div class="block-title">Если что-то не отвечает</div>
+      <div class="block-title" data-i18n="Если что-то не отвечает">Если что-то не отвечает</div>
       <div class="guide-tips">
-        <p><b>403 «Access denied by security policy»</b> — ограничение доступа из вашей сети или региона, а не ошибка ключа. Включите или смените VPN.</p>
-        <p><b>401</b> — ключ не подошёл: проверьте, что скопирован весь ключ, и сохраните его заново. <b>429</b> — бесплатная модель перегружена: попробуйте позже или выберите другую из пяти в списке.</p>
-        <p><b>Голосовой ввод.</b> В «Разговоре» нажмите <b>иконку микрофона</b>, скажите фразу и нажмите <b>кнопку остановки с квадратом</b>. Пока идёт запись, поле ввода превращается в звуковую дорожку: точка, волна, таймер и кнопка остановки на месте микрофона. Речь распознаётся на этом компьютере (Whisper small; при первом запуске один раз скачивается модель около 250 МБ, нужен интернет) и текст появляется в поле сообщения — его можно проверить и отправить любой выбранной модели. Звук записи в нейросеть не отправляется: уходит только текст после нажатия кнопки отправки.</p>
+        <p data-i18n-html="&lt;b&gt;403 «Access denied by security policy»&lt;/b&gt; — ограничение доступа из вашей сети или региона, а не ошибка ключа. Включите или смените VPN."><b>403 «Access denied by security policy»</b> — ограничение доступа из вашей сети или региона, а не ошибка ключа. Включите или смените VPN.</p>
+        <p data-i18n-html="&lt;b&gt;401&lt;/b&gt; — ключ не подошёл: проверьте, что скопирован весь ключ, и сохраните его заново. &lt;b&gt;429&lt;/b&gt; — бесплатная модель перегружена: попробуйте позже или выберите другую из пяти в списке."><b>401</b> — ключ не подошёл: проверьте, что скопирован весь ключ, и сохраните его заново. <b>429</b> — бесплатная модель перегружена: попробуйте позже или выберите другую из пяти в списке.</p>
+        <p data-i18n-html="&lt;b&gt;Голосовой ввод.&lt;/b&gt; В «Разговоре» нажмите &lt;b&gt;иконку микрофона&lt;/b&gt;, скажите фразу и нажмите &lt;b&gt;кнопку остановки с квадратом&lt;/b&gt;. Пока идёт запись, поле ввода превращается в звуковую дорожку: точка, волна, таймер и кнопка остановки на месте микрофона. Речь распознаётся на этом компьютере (Whisper small; при первом запуске один раз скачивается модель около 250 МБ, нужен интернет) и текст появляется в поле сообщения — его можно проверить и отправить любой выбранной модели. Звук записи в нейросеть не отправляется: уходит только текст после нажатия кнопки отправки."><b>Голосовой ввод.</b> В «Разговоре» нажмите <b>иконку микрофона</b>, скажите фразу и нажмите <b>кнопку остановки с квадратом</b>. Пока идёт запись, поле ввода превращается в звуковую дорожку: точка, волна, таймер и кнопка остановки на месте микрофона. Речь распознаётся на этом компьютере (Whisper small; при первом запуске один раз скачивается модель около 250 МБ, нужен интернет) и текст появляется в поле сообщения — его можно проверить и отправить любой выбранной модели. Звук записи в нейросеть не отправляется: уходит только текст после нажатия кнопки отправки.</p>
       </div>
     </div>
   </section>
@@ -335,27 +363,25 @@
 <dialog class="pet-dialog" id="pet-dialog" aria-labelledby="pet-dialog-title">
   <form class="pet-dialog-form" id="pet-form" novalidate>
     <div class="pet-dialog-head">
-      <h2 id="pet-dialog-title">Создать своего питомца</h2>
-      <button class="pet-dialog-close" id="pet-dialog-close" type="button" aria-label="Закрыть">×</button>
+      <h2 id="pet-dialog-title" data-i18n="Создать своего питомца">Создать своего питомца</h2>
+      <button class="pet-dialog-close" id="pet-dialog-close" type="button" aria-label="Закрыть" data-i18n-aria-label="Закрыть">×</button>
     </div>
     <div class="pet-dialog-body">
       <div class="ai-field">
-        <label class="ai-label" for="pet-name-input">Имя питомца</label>
+        <label class="ai-label" for="pet-name-input" data-i18n="Имя питомца">Имя питомца</label>
         <input class="form-input" id="pet-name-input" type="text" maxlength="40"
-               autocomplete="off" placeholder="Например, Рыжик">
+               autocomplete="off" placeholder="Например, Рыжик" data-i18n-placeholder="Например, Рыжик">
       </div>
-      <p class="ai-hint zero-margin">
-        Добавьте картинку питомца и отдельные ассеты для действий (PNG, GIF, WebP).
+      <p class="ai-hint zero-margin" data-i18n="Добавьте картинку питомца и отдельные ассеты для действий (PNG, GIF, WebP). Для набора из папки назовите файлы pet, idle, blink, walk, sit — или по-русски: питомец, простой, моргание, ходьба, сидит.">Добавьте картинку питомца и отдельные ассеты для действий (PNG, GIF, WebP).
         Для набора из папки назовите файлы pet, idle, blink, walk, sit — или по-русски:
-        питомец, простой, моргание, ходьба, сидит.
-      </p>
+        питомец, простой, моргание, ходьба, сидит.</p>
       <div class="pet-import-note" id="pet-import-note" hidden></div>
       <div class="pet-slots" id="pet-slots"></div>
     </div>
     <div class="form-error pet-dialog-error" id="pet-form-error"></div>
     <div class="pet-dialog-actions">
-      <button class="btn btn-small" id="pet-dialog-cancel" type="button">Отмена</button>
-      <button class="btn btn-primary btn-small" id="pet-dialog-save" type="submit">Создать питомца</button>
+      <button class="btn btn-small" id="pet-dialog-cancel" type="button" data-i18n="Отмена">Отмена</button>
+      <button class="btn btn-primary btn-small" id="pet-dialog-save" type="submit" data-i18n="Создать питомца">Создать питомца</button>
     </div>
   </form>
 </dialog>

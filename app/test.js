@@ -3837,4 +3837,671 @@ async function runAiTest({ mainWindow, app, store, secretStore, ai, getPetWindow
   }
 }
 
-module.exports = { runUiTest, runMemoryTest, runProgressTest, runKnowledgeTest, runCapsuleTest, runPetTest, runAiTest, runPetsTest };
+// Запуск: electron . --i18n-test --user-data-dir=<свежая папка>
+// Проверка локализации: словари и разметка, смена языка в основном окне
+// и пузыре питомца, сохранение выбора, перевод образцов только при показе,
+// выжимка капсулы, запрос к нейросети и голосовой ввод на языке интерфейса.
+// Повторный запуск на том же профиле проверяет старт на сохранённом языке.
+async function runI18nTest({ mainWindow, app, store, getPetWindows }) {
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const fs = require('fs');
+  const path = require('path');
+  const JSZip = require('jszip');
+  const i18n = require('./i18n');
+  const ai = require('./ai');
+  const voice = require('./voice');
+  const { buildCapsule } = require('./capsule');
+
+  const LANGS = ['en', 'zh', 'es', 'de'];
+  const WHISPER_LANG = { en: 'english', zh: 'chinese', es: 'spanish', de: 'german' };
+  const SEARCH_QUERY = { en: 'quarterly', zh: '季度', es: 'trimestral', de: 'Quartalsbericht' };
+  const AI_QUERY = {
+    en: 'What helped with the quarterly report?',
+    zh: '季度报告是怎么提前完成的？',
+    es: '¿Qué ayudó con el informe trimestral?',
+    de: 'Was hat beim Quartalsbericht geholfen?'
+  };
+
+  const checks = [];
+  const check = (name, ok, extra) => checks.push({ name: name, ok: !!ok, extra: extra });
+
+  const waitFor = async (predicate, timeout) => {
+    const end = Date.now() + (timeout || 6000);
+    while (Date.now() < end) {
+      let value = false;
+      try {
+        value = await predicate();
+      } catch (err) {
+        value = false;
+      }
+      if (value) return true;
+      await wait(100);
+    }
+    return false;
+  };
+
+  const mainJs = (code) => mainWindow.webContents.executeJavaScript(code);
+  const petEntry = () => {
+    const list = getPetWindows() || [];
+    return list.find((entry) => entry && entry.win && !entry.win.isDestroyed()) || null;
+  };
+  const petJs = (code) => {
+    const entry = petEntry();
+    if (!entry) return Promise.reject(new Error('нет окна питомца'));
+    return entry.win.webContents.executeJavaScript(code);
+  };
+
+  try {
+    await wait(2500);
+
+    // --- 1. Словари: одинаковый набор ключей, переводы, плейсхолдеры ---
+    const dicts = {};
+    for (const lang of LANGS) dicts[lang] = require('./locales/' + lang + '.js');
+    const keyList = Object.keys(dicts.en);
+    const sameKeys = LANGS.every((lang) => {
+      const keys = Object.keys(dicts[lang]);
+      return keys.length === keyList.length &&
+        keys.every((key) => Object.prototype.hasOwnProperty.call(dicts[lang], key));
+    });
+    check('во всех четырёх словарях одинаковый набор ключей', sameKeys, keyList.length + ' ключей');
+    check('ключей не меньше 365', keyList.length >= 365, keyList.length);
+
+    const emptyKeys = [];
+    const sameAsSource = [];
+    for (const lang of LANGS) {
+      for (const [key, value] of Object.entries(dicts[lang])) {
+        if (typeof value !== 'string' || !value.trim()) emptyKeys.push(lang + ':' + key);
+        else if (value === key) sameAsSource.push(lang + ':' + key);
+      }
+    }
+    check('все переводы заполнены', emptyKeys.length === 0, emptyKeys.slice(0, 5).join(' | '));
+    check('переводы не повторяют русский ключ', sameAsSource.length === 0,
+      sameAsSource.slice(0, 5).join(' | '));
+
+    const placeholders = (text) => (String(text).match(/\{\w+\}/g) || []).sort().join(',');
+    const badPlaceholders = [];
+    for (const lang of LANGS) {
+      for (const [key, value] of Object.entries(dicts[lang])) {
+        if (placeholders(key) !== placeholders(value)) badPlaceholders.push(lang + ':' + key);
+      }
+    }
+    check('плейсхолдеры {name} сохранены во всех переводах', badPlaceholders.length === 0,
+      badPlaceholders.slice(0, 5).join(' | '));
+
+    const decodeHtml = (text) => text
+      .replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+      .replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+      .replace(/&laquo;/g, '«').replace(/&raquo;/g, '»')
+      .replace(/&nbsp;/g, '\u00a0').replace(/&amp;/g, '&');
+    const htmlKeys = [];
+    for (const file of ['renderer/index.html', 'renderer/pet.html']) {
+      const html = fs.readFileSync(path.join(__dirname, file), 'utf8');
+      for (const match of html.matchAll(/data-i18n(?:-html|-placeholder|-title|-aria-label)?="([^"]*)"/g)) {
+        htmlKeys.push({ file: file, key: decodeHtml(match[1]) });
+      }
+    }
+    const missingHtml = [];
+    for (const item of htmlKeys) {
+      for (const lang of LANGS) {
+        if (!i18n.hasTranslation(lang, item.key)) {
+          missingHtml.push(lang + ':' + item.key.slice(0, 40));
+        }
+      }
+    }
+    check('все статичные подписи разметки есть в словарях',
+      htmlKeys.length >= 100 && missingHtml.length === 0,
+      htmlKeys.length + ' подписей, нет: ' + missingHtml.join(' | '));
+
+    // --- 2. Числа и даты ---
+    check('склонения счётчиков по языкам',
+      i18n.count(1, 'record', 'en') === '1 record' &&
+      i18n.count(2, 'record', 'en') === '2 records' &&
+      i18n.count(1, 'record', 'zh') === '1 条记录' &&
+      i18n.count(2, 'record', 'es') === '2 registros' &&
+      i18n.count(2, 'record', 'de') === '2 Einträge' &&
+      i18n.count(2, 'record', 'ru') === '2 записи',
+      [i18n.count(1, 'record', 'en'), i18n.count(1, 'record', 'zh'),
+        i18n.count(2, 'record', 'es'), i18n.count(2, 'record', 'de')].join(' | '));
+    check('короткие и длинные даты на языке интерфейса',
+      i18n.localizeDate('14 ноя', 'en') === '14 Nov' &&
+      i18n.localizeDate('14 ноя', 'zh') === '11月14日' &&
+      i18n.localizeDate('14 ноя', 'es') === '14 nov' &&
+      i18n.localizeDate('14 ноя', 'de') === '14 Nov' &&
+      i18n.localizeDate('11月14日', 'ru') === '14 ноя' &&
+      i18n.formatLongDate('2026-11-14T10:00:00.000Z', 'en') === 'November 14, 2026' &&
+      i18n.formatLongDate('2026-11-14T10:00:00.000Z', 'zh') === '2026年11月14日' &&
+      i18n.formatLongDate('2026-11-14T10:00:00.000Z', 'de') === '14. November 2026',
+      [i18n.localizeDate('14 ноя', 'zh'),
+        i18n.formatLongDate('2026-11-14T10:00:00.000Z', 'de')].join(' | '));
+
+    const sampleData = JSON.parse(JSON.stringify(store.load()));
+
+    // --- 3. Старт на сохранённом языке (на первом запуске — ru) ---
+    const expectedInitial = i18n.normalizeLanguage(sampleData && sampleData.language);
+    const preloadInfo = await mainJs(`({
+      initialLanguage: window.keeper.initialLanguage,
+      hasBridge: typeof window.keeper.onLanguageChanged === 'function'
+    })`);
+    check('preload передал язык из сохранённых данных',
+      preloadInfo.initialLanguage === expectedInitial && preloadInfo.hasBridge,
+      JSON.stringify(preloadInfo));
+
+    const initialUi = await mainJs(`(() => {
+      const I = window.KeeperI18n;
+      const bad = [];
+      document.querySelectorAll('[data-i18n]').forEach((node) => {
+        if (node.textContent !== I.t(node.getAttribute('data-i18n'))) {
+          bad.push(node.getAttribute('data-i18n'));
+        }
+      });
+      const attrBad = [];
+      ['title', 'aria-label'].forEach((attr) => {
+        document.querySelectorAll('[data-i18n-' + attr + ']').forEach((node) => {
+          if (node.getAttribute(attr) !== I.t(node.getAttribute('data-i18n-' + attr))) {
+            attrBad.push(attr + ':' + node.getAttribute('data-i18n-' + attr));
+          }
+        });
+      });
+      document.querySelectorAll('[data-i18n-placeholder]').forEach((node) => {
+        if (node.id === 'ai-model' || node.id === 'ai-key') return;
+        if (node.getAttribute('placeholder') !== I.t(node.getAttribute('data-i18n-placeholder'))) {
+          attrBad.push('placeholder:' + node.getAttribute('data-i18n-placeholder'));
+        }
+      });
+      const htmlBad = [];
+      document.querySelectorAll('[data-i18n-html]').forEach((node) => {
+        const expected = I.t(node.getAttribute('data-i18n-html')).replace(/<[^>]*>/g, '');
+        if (node.textContent !== expected) htmlBad.push(node.getAttribute('data-i18n-html').slice(0, 40));
+      });
+      return {
+        title: document.title,
+        htmlLang: document.documentElement.lang,
+        select: document.getElementById('language-select').value,
+        missing: I.getMissing('en').concat(I.getMissing('zh'), I.getMissing('es'), I.getMissing('de')),
+        bad: bad.slice(0, 5),
+        attrBad: attrBad.slice(0, 5),
+        htmlBad: htmlBad.slice(0, 5),
+        storedFirstTitle: (DATA.records[0] || {}).title,
+        shownFirstTitle: (document.querySelector('#records .record-title') || {}).textContent || ''
+      };
+    })()`);
+    const expectedInitialTitle = i18n.translate(expectedInitial, 'Хранитель опыта');
+    const expectedInitialShown = sampleData.records[0]
+      ? i18n.localizedRecord(sampleData.records[0], expectedInitial).title
+      : '';
+    check('окно стартует на сохранённом языке без русских подписей',
+      initialUi.title === expectedInitialTitle &&
+      mainWindow.getTitle() === expectedInitialTitle &&
+      initialUi.htmlLang === i18n.HTML_LANG[expectedInitial] &&
+      initialUi.select === expectedInitial &&
+      initialUi.bad.length === 0 && initialUi.attrBad.length === 0 && initialUi.htmlBad.length === 0,
+      JSON.stringify(initialUi));
+    check('при старте нет пропущенных ключей',
+      initialUi.missing.length === 0, initialUi.missing.slice(0, 5).join(' | '));
+    check('на старте образец показан на языке, а в данных остался русский исходник',
+      initialUi.shownFirstTitle === expectedInitialShown &&
+      initialUi.storedFirstTitle === sampleData.records[0].title,
+      JSON.stringify({ shown: initialUi.shownFirstTitle, stored: initialUi.storedFirstTitle }));
+
+    const expectedInitialPetName = i18n.translate(expectedInitial, '{name} · день {day}', {
+      name: i18n.petName(sampleData, expectedInitial),
+      day: sampleData.pet.day
+    });
+    const petStarted = await waitFor(async () => {
+      const info = await petJs(`({
+        lang: document.documentElement.lang,
+        bubbleName: document.getElementById('bubble-name').textContent,
+        missing: window.KeeperI18n.getMissing('en').concat(
+          window.KeeperI18n.getMissing('zh'),
+          window.KeeperI18n.getMissing('es'),
+          window.KeeperI18n.getMissing('de'))
+      })`);
+      return info.lang === i18n.HTML_LANG[expectedInitial] &&
+        info.bubbleName === expectedInitialPetName &&
+        info.missing.length === 0;
+    }, 5000);
+    check('подложка питомца стартует на сохранённом языке', petStarted,
+      JSON.stringify({ lang: i18n.HTML_LANG[expectedInitial], name: expectedInitialPetName }));
+
+    // --- 4. Переключение языка в окне и пузыре питомца ---
+    const originalRecordsJson = JSON.stringify(sampleData.records.map((r) => ({
+      id: r.id, title: r.title, body: r.body
+    })));
+    const originalTitlesJson = JSON.stringify(sampleData.records.map((r) => r.title));
+    const sectionKeys = ['Все', 'Память', 'Знания', 'Опыт', 'Навык', 'Ошибка'];
+    let enEdit = null;
+
+    for (const lang of LANGS) {
+      await mainJs(`(() => {
+        const select = document.getElementById('language-select');
+        select.value = ${JSON.stringify(lang)};
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+      })()`);
+
+      const expectedTitle = i18n.translate(lang, 'Хранитель опыта');
+      const savedAndTitled = await waitFor(async () => {
+        const disk = store.load();
+        return !!(disk && disk.language === lang && mainWindow.getTitle() === expectedTitle);
+      }, 6000);
+      check(lang + ': язык сохранён в data.json и заголовок окна переведён', savedAndTitled,
+        JSON.stringify({ diskLang: store.load() && store.load().language, title: mainWindow.getTitle() }));
+
+      const query = SEARCH_QUERY[lang];
+      const ui = await mainJs(`(() => {
+        const I = window.KeeperI18n;
+        const lang = ${JSON.stringify(lang)};
+        const tr = (source, vars) => I.translate(lang, source, vars);
+        const query = ${JSON.stringify(query)};
+        const bad = [];
+        document.querySelectorAll('[data-i18n]').forEach((node) => {
+          if (node.textContent !== tr(node.getAttribute('data-i18n'))) {
+            bad.push(node.getAttribute('data-i18n'));
+          }
+        });
+        ['title', 'aria-label'].forEach((attr) => {
+          document.querySelectorAll('[data-i18n-' + attr + ']').forEach((node) => {
+            if (node.getAttribute(attr) !== tr(node.getAttribute('data-i18n-' + attr))) {
+              bad.push(attr + ':' + node.getAttribute('data-i18n-' + attr));
+            }
+          });
+        });
+        document.querySelectorAll('[data-i18n-placeholder]').forEach((node) => {
+          if (node.id === 'ai-model' || node.id === 'ai-key') return;
+          if (node.getAttribute('placeholder') !== tr(node.getAttribute('data-i18n-placeholder'))) {
+            bad.push('placeholder:' + node.getAttribute('data-i18n-placeholder'));
+          }
+        });
+        let htmlBad = 0;
+        document.querySelectorAll('[data-i18n-html]').forEach((node) => {
+          const expected = tr(node.getAttribute('data-i18n-html')).replace(/<[^>]*>/g, '');
+          if (node.textContent !== expected) htmlBad += 1;
+        });
+        const card = buildMemoryCard(query);
+        const found = searchSourceRecords(DATA.records, query);
+        return {
+          bad: bad.slice(0, 8),
+          htmlBad: htmlBad,
+          missing: I.getMissing(lang).slice(0, 8),
+          docTitle: document.title,
+          htmlLang: document.documentElement.lang,
+          select: document.getElementById('language-select').value,
+          sideName: document.getElementById('side-name').textContent,
+          sideStatus: document.getElementById('side-status').textContent,
+          petName: document.getElementById('pet-name').textContent,
+          petStage: document.getElementById('pet-stage').textContent,
+          petDay: document.getElementById('pet-day').textContent,
+          chatHint: document.getElementById('chat-pet-hint').textContent,
+          chatPlaceholder: document.getElementById('chat-input').placeholder,
+          filterLabels: Array.from(document.querySelectorAll('#filters .filter')).map((n) => n.textContent),
+          recordTitles: Array.from(document.querySelectorAll('#records .record-title')).map((n) => n.textContent),
+          recordFeet: Array.from(document.querySelectorAll('#records .record-foot > span')).map((n) => n.textContent),
+          capRows: Array.from(document.querySelectorAll('#capsule-rows .cap-row')).map((n) => n.textContent),
+          chipLabels: Array.from(document.querySelectorAll('#chips .chip')).map((n) => n.textContent),
+          petCards: Array.from(document.querySelectorAll('#pets-grid .pet-card')).map((cardNode) => ({
+            name: cardNode.querySelector('.pet-card-name').textContent,
+            species: cardNode.querySelector('.pet-card-species').textContent,
+            text: cardNode.querySelector('.pet-card-text').textContent
+          })),
+          settingNames: Array.from(document.querySelectorAll('#settings-rows .cap-name')).map((n) => n.textContent),
+          petsHint: document.getElementById('pets-hint').textContent,
+          aiKeyHint: document.getElementById('ai-key-hint').textContent,
+          aiKeyPlaceholder: document.getElementById('ai-key').placeholder,
+          aiModelPlaceholder: document.getElementById('ai-model').placeholder,
+          memoryCard: {
+            head: card.querySelector('.memory-head').textContent,
+            titles: Array.from(card.querySelectorAll('.memory-title')).map((n) => n.textContent),
+            tags: Array.from(card.querySelectorAll('.tag')).map((n) => n.textContent),
+            foot: Array.from(card.querySelectorAll('.memory-foot')).map((n) => n.textContent)
+          },
+          foundTitles: found.map((r) => I.recordTitle(r)),
+          storedUnchanged: JSON.stringify(DATA.records.map((r) => ({
+            id: r.id, title: r.title, body: r.body
+          }))) === ${JSON.stringify(originalRecordsJson)},
+          storedLang: DATA.language
+        };
+      })()`);
+
+      check(lang + ': статичные подписи, атрибуты и HTML-тексты переведены',
+        ui.bad.length === 0 && ui.htmlBad === 0, ui.bad.join(' | ') + ' htmlBad=' + ui.htmlBad);
+      check(lang + ': при отрисовке не пропущено ни одного ключа',
+        ui.missing.length === 0, ui.missing.join(' | '));
+      check(lang + ': заголовок, lang и выбор языка совпали',
+        ui.docTitle === expectedTitle && ui.htmlLang === i18n.HTML_LANG[lang] &&
+        ui.select === lang && ui.storedLang === lang,
+        JSON.stringify({ docTitle: ui.docTitle, htmlLang: ui.htmlLang, select: ui.select }));
+      check(lang + ': сайдбар, питомец и подсказки разговора переведены',
+        ui.sideName === i18n.petName(sampleData, lang) &&
+        ui.petName === i18n.petName(sampleData, lang) &&
+        ui.sideStatus.indexOf(i18n.translate(lang, 'Детёныш')) === 0 &&
+        ui.petStage.indexOf(i18n.translate(lang, 'Детёныш')) === 0 &&
+        ui.petDay === i18n.translate(lang, 'день {n}', { n: sampleData.pet.day }) &&
+        ui.chatHint === i18n.translate(lang, '{name} спрашивает', {
+          name: i18n.petName(sampleData, lang)
+        }) &&
+        ui.chatPlaceholder === i18n.translate(lang, 'Напишите ответ…'),
+        JSON.stringify({
+          sideName: ui.sideName, sideStatus: ui.sideStatus, petStage: ui.petStage,
+          chatHint: ui.chatHint
+        }));
+      check(lang + ': фильтры и записи показаны на языке, данные не изменились',
+        JSON.stringify(ui.filterLabels) === JSON.stringify(sectionKeys.map((s) => i18n.translate(lang, s))) &&
+        JSON.stringify(ui.recordTitles.slice().sort()) === JSON.stringify(
+          sampleData.records.map((r) => i18n.localizedRecord(r, lang).title).sort()) &&
+        JSON.stringify(ui.recordFeet.slice().sort()) === JSON.stringify(
+          sampleData.records.map((r) =>
+            i18n.localizeDate(r.date, lang) + ' · ' + i18n.sourceLabel(r.source, lang)).sort()) &&
+        ui.storedUnchanged === true,
+        JSON.stringify({
+          storedUnchanged: ui.storedUnchanged,
+          filters: ui.filterLabels.slice(0, 2),
+          titles: ui.recordTitles.slice(0, 2),
+          feet: ui.recordFeet.slice(0, 2)
+        }));
+      check(lang + ': капсула, питомцы и настройки переведены',
+        ui.capRows.length === 6 &&
+        sampleData.capsule.every((section, index) =>
+          ui.capRows[index].indexOf(i18n.capsuleSectionName(section, lang)) !== -1) &&
+        JSON.stringify(ui.chipLabels) === JSON.stringify(sampleData.chips.map((c) => i18n.chipText(c, lang))) &&
+        ui.petCards.length === sampleData.pets.length &&
+        sampleData.pets.every((pet, index) =>
+          ui.petCards[index].name === i18n.petValue(pet, 'name', lang) &&
+          ui.petCards[index].species ===
+            i18n.petValue(pet, 'species', lang) + ' · ' + i18n.petValue(pet, 'character', lang) &&
+          ui.petCards[index].text === i18n.petValue(pet, 'text', lang)) &&
+        JSON.stringify(ui.settingNames) === JSON.stringify(
+          sampleData.settings.map((s) => i18n.settingName(s, lang))) &&
+        ui.petsHint === i18n.translate(lang, 'открыто: {unlocked} из {total}', {
+          unlocked: sampleData.pets.filter((p) => p.unlocked).length,
+          total: sampleData.pets.length
+        }) &&
+        ui.aiKeyHint === i18n.translate(lang, 'Ключ хранится только на этом компьютере в зашифрованном виде.') &&
+        ui.aiKeyPlaceholder === i18n.translate(lang, 'Вставьте ключ') &&
+        ui.aiModelPlaceholder === sampleData.ai.model,
+        JSON.stringify({
+          capRows: ui.capRows.slice(0, 2), petCards: ui.petCards.slice(0, 1),
+          settings: ui.settingNames, petsHint: ui.petsHint,
+          aiKeyHint: ui.aiKeyHint, aiKeyPlaceholder: ui.aiKeyPlaceholder,
+          aiModelPlaceholder: ui.aiModelPlaceholder
+        }));
+      const expectedMemoryTitle = i18n.translate(lang, 'Отчёт за квартал сдан на день раньше');
+      check(lang + ': карточка памяти и поиск работают на языке интерфейса',
+        ui.foundTitles.length === 1 && ui.foundTitles[0] === expectedMemoryTitle &&
+        ui.memoryCard.head === i18n.translate(lang, 'Память · {count}', {
+          count: i18n.count(1, 'record', lang)
+        }) &&
+        JSON.stringify(ui.memoryCard.titles) === JSON.stringify([expectedMemoryTitle]) &&
+        JSON.stringify(ui.memoryCard.tags) === JSON.stringify([
+          i18n.translate(lang, sampleData.records.find((r) => r.id === 'exp-quarter-report').section)
+        ]) &&
+        ui.memoryCard.foot[0] === i18n.localizeDate(
+          sampleData.records.find((r) => r.id === 'exp-quarter-report').date, lang),
+        JSON.stringify({ found: ui.foundTitles, card: ui.memoryCard }));
+
+      if (lang === 'en') {
+        enEdit = await mainJs(`(() => {
+          const first = document.querySelector('#records .record');
+          const editBtn = first
+            ? first.querySelector('.record-actions .link-btn:not(.link-danger)')
+            : null;
+          if (!editBtn) return { open: false };
+          editBtn.click();
+          const form = document.querySelector('#record-editor .record-form');
+          if (!form) return { open: false };
+          const titleInput = form.querySelector('input.form-input');
+          const bodyInput = form.querySelector('textarea');
+          const select = form.querySelector('select');
+          const info = {
+            open: true,
+            titleValue: titleInput.value,
+            bodyValue: bodyInput.value,
+            placeholders: [titleInput.placeholder, bodyInput.placeholder],
+            sectionValues: Array.from(select.options).map((o) => o.value),
+            sectionLabels: Array.from(select.options).map((o) => o.textContent),
+            buttons: Array.from(form.querySelectorAll('.form-actions button')).map((b) => b.textContent)
+          };
+          const cancelBtn = form.querySelectorAll('.form-actions button')[1];
+          if (cancelBtn) cancelBtn.click();
+          info.closed = !document.querySelector('#record-editor .record-form');
+          return info;
+        })()`);
+      }
+
+      const expectedPetName = i18n.translate(lang, '{name} · день {day}', {
+        name: i18n.petName(sampleData, lang),
+        day: sampleData.pet.day
+      });
+      const petOk = await waitFor(async () => {
+        const info = await petJs(`(() => {
+          const I = window.KeeperI18n;
+          const bad = [];
+          document.querySelectorAll('#bubble [data-i18n]').forEach((node) => {
+            if (node.id === 'bubble-name') return;
+            if (node.textContent !== I.t(node.getAttribute('data-i18n'))) {
+              bad.push(node.getAttribute('data-i18n'));
+            }
+          });
+          return {
+            lang: document.documentElement.lang,
+            bubbleName: document.getElementById('bubble-name').textContent,
+            openLabel: document.getElementById('bubble-open').textContent,
+            placeholder: document.getElementById('bubble-input').placeholder,
+            missing: I.getMissing(${JSON.stringify(lang)}).slice(0, 8),
+            bad: bad.slice(0, 5)
+          };
+        })()`);
+        return info.lang === i18n.HTML_LANG[lang] &&
+          info.bubbleName === expectedPetName &&
+          info.missing.length === 0 && info.bad.length === 0;
+      }, 6000);
+      const petInfo = await petJs(`({
+        lang: document.documentElement.lang,
+        bubbleName: document.getElementById('bubble-name').textContent,
+        openLabel: document.getElementById('bubble-open').textContent,
+        placeholder: document.getElementById('bubble-input').placeholder,
+        missing: window.KeeperI18n.getMissing(${JSON.stringify(lang)}).slice(0, 8),
+        bad: (() => {
+          const I = window.KeeperI18n;
+          const list = [];
+          document.querySelectorAll('#bubble [data-i18n]').forEach((node) => {
+            if (node.id === 'bubble-name') return;
+            if (node.textContent !== I.t(node.getAttribute('data-i18n'))) {
+              list.push(node.getAttribute('data-i18n'));
+            }
+          });
+          return list.slice(0, 5);
+        })()
+      })`);
+      check(lang + ': пузырь питомца перешёл на тот же язык',
+        petOk && petInfo.openLabel === i18n.translate(lang, 'Открыть полностью') &&
+        petInfo.placeholder === i18n.translate(lang, 'Написать…'),
+        JSON.stringify(petInfo));
+    }
+
+    check('форма правки показывает канонические русские данные, а подписи по-английски',
+      !!enEdit && enEdit.open === true && enEdit.closed === true &&
+      enEdit.titleValue === sampleData.records[0].title &&
+      enEdit.bodyValue === sampleData.records[0].body &&
+      JSON.stringify(enEdit.sectionValues) === JSON.stringify(['Память', 'Знания', 'Опыт', 'Навык', 'Ошибка']) &&
+      JSON.stringify(enEdit.sectionLabels) === JSON.stringify(
+        ['Память', 'Знания', 'Опыт', 'Навык', 'Ошибка'].map((s) => i18n.translate('en', s))) &&
+      JSON.stringify(enEdit.placeholders) === JSON.stringify([
+        i18n.translate('en', 'Заголовок'), i18n.translate('en', 'Что запомнить')
+      ]) &&
+      JSON.stringify(enEdit.buttons) === JSON.stringify([
+        i18n.translate('en', 'Сохранить'), i18n.translate('en', 'Отмена')
+      ]),
+      JSON.stringify(enEdit));
+
+    const finalDisk = store.load();
+    check('после переключений на диске последний язык, записи не изменились',
+      finalDisk && finalDisk.language === 'de' &&
+      mainWindow.getTitle() === i18n.translate('de', 'Хранитель опыта') &&
+      JSON.stringify(finalDisk.records.map((r) => r.title)) === originalTitlesJson,
+      JSON.stringify({ language: finalDisk && finalDisk.language, title: mainWindow.getTitle() }));
+    check('главный процесс не жаловался на пропущенные ключи',
+      LANGS.every((lang) => i18n.getMissing(lang).length === 0),
+      LANGS.map((lang) => lang + ':' + i18n.getMissing(lang).slice(0, 3).join(',')).join(' | '));
+
+    // --- 5. Капсула: выжимка переводится, паспорт и jsonl — канонические ---
+    const capsuleData = JSON.parse(JSON.stringify(sampleData));
+    capsuleData.capsule.forEach((section) => {
+      if (section.section) section.enabled = true;
+    });
+    capsuleData.records.forEach((record) => { record.shareable = true; });
+    capsuleData.pet.name = 'Рыжик';
+    if (Array.isArray(capsuleData.pets)) {
+      capsuleData.pets.forEach((pet) => { pet.name = 'Рыжик'; });
+    }
+    capsuleData.records.push({
+      id: 'custom-note',
+      section: 'Опыт',
+      title: 'Моя личная заметка',
+      body: 'Текст остаётся как есть.',
+      date: '14 ноя',
+      source: 'добавлено вручную',
+      shareable: true
+    });
+
+    const capsuleRu = await buildCapsule(capsuleData, { language: 'ru' });
+    const zipRu = await JSZip.loadAsync(capsuleRu.buffer);
+    const digestRu = await zipRu.file('digest.md').async('string');
+    check('русская выжимка капсулы не изменилась',
+      digestRu.indexOf('# Капсула опыта') === 0 &&
+      digestRu.indexOf('Отчёт за квартал сдан на день раньше') !== -1 &&
+      digestRu.indexOf('## Опыт') !== -1,
+      digestRu.slice(0, 120));
+
+    for (const lang of LANGS) {
+      const built = await buildCapsule(capsuleData, { language: lang });
+      const zip = await JSZip.loadAsync(built.buffer);
+      const digest = await zip.file('digest.md').async('string');
+      const manifest = JSON.parse(await zip.file('manifest.json').async('string'));
+      const expSection = manifest.sections.find((s) => s.key === 'experience');
+      const jsonl = expSection && expSection.records
+        ? await zip.file(expSection.file).async('string')
+        : '';
+      const customLine = jsonl.trim().split('\n')
+        .map((line) => JSON.parse(line))
+        .find((record) => record.id === 'custom-note');
+      const quarterlyBody = sampleData.records.find((r) => r.id === 'exp-quarter-report').body;
+      check(lang + ': выжимка капсулы переведена, личные имена и заметки — как есть',
+        digest.indexOf('# ' + i18n.translate(lang, 'Капсула опыта')) === 0 &&
+        digest.indexOf('Питомец') === -1 &&
+        digest.indexOf('Рыжик') !== -1 &&
+        digest.indexOf('### ' + i18n.translate(lang, 'Отчёт за квартал сдан на день раньше')) !== -1 &&
+        digest.indexOf(i18n.translate(lang, quarterlyBody)) !== -1 &&
+        digest.indexOf('## ' + i18n.translate(lang, 'Опыт')) !== -1 &&
+        digest.indexOf('### Моя личная заметка') !== -1 &&
+        digest.indexOf('Текст остаётся как есть.') !== -1 &&
+        digest.indexOf(i18n.localizeDate('14 ноя', lang)) !== -1,
+        digest.slice(0, 260));
+      check(lang + ': паспорт и jsonl капсулы остаются в русском каноне',
+        manifest.format === 'experience-keeper-capsule' &&
+        manifest.sections.find((s) => s.key === 'knowledge').name === 'Знания' &&
+        expSection && expSection.name === 'Опыт' &&
+        !!customLine && customLine.title === 'Моя личная заметка' &&
+        customLine.section === 'Опыт' && customLine.body === 'Текст остаётся как есть.' &&
+        customLine.source === 'добавлено вручную',
+        JSON.stringify({
+          sections: manifest.sections.map((s) => s.name + ':' + s.records),
+          custom: customLine
+        }));
+    }
+
+    let capsuleError = '';
+    try {
+      await buildCapsule({}, { language: 'en' });
+    } catch (err) {
+      capsuleError = err && err.message ? err.message : String(err);
+    }
+    check('ошибка капсулы переведена',
+      capsuleError === i18n.translate('en', 'нет данных для капсулы'), capsuleError);
+
+    // --- 6. Нейросеть: системный запрос и ошибки на языке интерфейса ---
+    for (const lang of LANGS) {
+      const promptData = JSON.parse(JSON.stringify(sampleData));
+      promptData.messages = [
+        { from: 'pet', text: sampleData.messages[0].text, time: '14:02' },
+        { from: 'user', text: AI_QUERY[lang], time: '14:04' }
+      ];
+      const built = ai.buildChatMessages(promptData, null, lang);
+      const system = built && built.ok && built.messages && built.messages[0]
+        ? built.messages[0].content
+        : '';
+      const characterText = i18n.translate(lang, 'Твой характер: {character}.', {
+        character: i18n.translate(lang, 'Спокойный').toLowerCase()
+      });
+      const offline = await ai.chatCompletion({
+        config: { mode: 'custom', baseUrl: 'http://127.0.0.1:9/v1', model: 'test-model' },
+        apiKey: 'test-key',
+        messages: [{ role: 'user', content: 'test' }],
+        timeoutMs: 3000,
+        lang: lang,
+        fetchImpl: async () => { throw new Error('offline'); }
+      });
+      check(lang + ': запрос к нейросети и ошибки на языке интерфейса',
+        !!built && built.ok === true && built.found >= 1 &&
+        system.indexOf(characterText) !== -1 &&
+        system.indexOf(i18n.translate(lang, 'Отчёт за квартал сдан на день раньше')) !== -1 &&
+        system.indexOf(i18n.translate(lang, '\n\nДолговременная память — записи, найденные по словам последнего вопроса:')) !== -1 &&
+        built.messages[1].content === i18n.messageText(sampleData.messages[0].text, lang) &&
+        built.messages[built.messages.length - 1].content === AI_QUERY[lang] &&
+        ai.normalizeConfig({ mode: 'unknown' }, lang).error ===
+          i18n.translate(lang, 'Неизвестный режим нейросети.') &&
+        offline.ok === false &&
+        offline.error === i18n.translate(lang, 'Не удалось связаться с нейросетью. Проверьте интернет и адрес API.'),
+        JSON.stringify({
+          found: built && built.found,
+          hasCharacter: system.indexOf(characterText) !== -1,
+          offline: offline.error
+        }));
+    }
+
+    // --- 7. Голос: язык Whisper и понятные ошибки ---
+    const voiceSamples = new Float32Array(32000);
+    for (let i = 0; i < voiceSamples.length; i += 1) {
+      voiceSamples[i] = Math.sin(i / 20) * 0.2;
+    }
+    for (const lang of LANGS) {
+      const short = await voice.transcribeSamples(new Float32Array(100), {
+        sampleRate: 16000, language: lang
+      });
+      let seenLanguage = '';
+      const okRes = await voice.transcribeSamples(voiceSamples, {
+        sampleRate: 16000,
+        language: lang,
+        transcriber: async (prepared, options) => {
+          seenLanguage = options.language;
+          return { text: 'ok' };
+        }
+      });
+      const empty = voice.decodeBase64Pcm16('', lang);
+      check(lang + ': голосовой ввод берёт язык Whisper и переводит ошибки',
+        short.ok === false &&
+        short.error === i18n.translate(lang, 'Слишком короткая запись — скажите хотя бы пару слов.') &&
+        empty.ok === false &&
+        empty.error === i18n.translate(lang, 'Запись пустая — скажите что-нибудь.') &&
+        okRes.ok === true && okRes.text === 'ok' && seenLanguage === WHISPER_LANG[lang],
+        JSON.stringify({ short: short.error, empty: empty.error, seenLanguage: seenLanguage }));
+    }
+
+    check('главный процесс не жаловался на пропущенные ключи после всех проверок',
+      LANGS.every((lang) => i18n.getMissing(lang).length === 0),
+      LANGS.map((lang) => lang + ':' + i18n.getMissing(lang).slice(0, 3).join(',')).join(' | '));
+
+    console.log('I18NTEST: ' + JSON.stringify({
+      initialLanguage: expectedInitial,
+      finalLanguage: store.load() && store.load().language,
+      checks: checks,
+      failed: checks.filter((c) => !c.ok).map((c) => c.name)
+    }));
+  } catch (err) {
+    console.log('I18NTEST: FAILED ' + (err && err.message ? err.message : err) +
+      ' checks=' + JSON.stringify(checks));
+  } finally {
+    app.quit();
+  }
+}
+
+module.exports = { runUiTest, runMemoryTest, runProgressTest, runKnowledgeTest, runCapsuleTest, runPetTest, runAiTest, runPetsTest, runI18nTest };

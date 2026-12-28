@@ -375,6 +375,12 @@ select.form-input{cursor:pointer}
 }
 .theme-option input:focus-visible + span{outline:2px solid var(--green-border);outline-offset:2px}
 
+/* ---------- выбор языка ---------- */
+.language-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.language-row .ai-label{margin:0}
+.language-select{max-width:260px;min-width:160px}
+.language-hint{margin-top:8px}
+
 /* ---------- настройки нейросети ---------- */
 .ai-form{display:grid;gap:12px}
 .ai-modes{display:flex;gap:8px;flex-wrap:wrap}

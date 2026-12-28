@@ -37,6 +37,13 @@ const PET_IMG = {
 const SIT_AFTER_MS = 6000;
 const SHOWN_MESSAGES = 4;
 
+const I18N = window.KeeperI18n;
+if (window.keeper && window.keeper.initialLanguage) {
+  I18N.setLanguage(window.keeper.initialLanguage);
+}
+function t(source, vars) { return I18N.t(source, vars); }
+function petDisplayName() { return I18N.petName(data); }
+
 let data = null;
 let bubbleOpen = false;
 let pointerInside = false;
@@ -392,7 +399,9 @@ function applyPetSkin() {
   }
   if (petBuiltin) {
     petBuiltin.toggleAttribute('hidden', custom);
-    if (currentPet && currentPet.name) petBuiltin.setAttribute('aria-label', currentPet.name);
+    if (currentPet && currentPet.name) {
+      petBuiltin.setAttribute('aria-label', I18N.petValue(currentPet, 'name') || t('Питомец'));
+    }
   }
 
   if (custom && has('blink')) {
@@ -437,6 +446,7 @@ async function loadCurrentPet() {
 async function loadData() {
   if (!window.keeper) return;
   data = await window.keeper.load();
+  if (data && data.language) I18N.setLanguage(data.language);
   applyTheme();
   await loadCurrentPet();
 }
@@ -448,17 +458,19 @@ function renderBubble() {
   if (messages.length) {
     for (const message of messages.slice(-SHOWN_MESSAGES)) {
       const from = message.from === 'pet' ? 'pet' : 'user';
-      const row = el('div', 'bubble-msg bubble-msg-' + from, message.text);
+      const row = el('div', 'bubble-msg bubble-msg-' + from,
+        I18N.messageText(message.text));
       if (message.time) row.append(el('span', 'bubble-msg-time', message.time));
       bubbleList.append(row);
     }
   } else {
-    bubbleList.append(el('div', 'bubble-empty', 'Пока пусто. Напишите первым.'));
+    bubbleList.append(el('div', 'bubble-empty', t('Пока пусто. Напишите первым.')));
   }
 
   if (waitingReply) {
-    const name = data && data.pet && data.pet.name ? data.pet.name : 'Питомец';
-    bubbleList.append(el('div', 'bubble-typing', name + ' печатает…'));
+    bubbleList.append(el('div', 'bubble-typing', t('{name} печатает…', {
+      name: petDisplayName()
+    })));
   }
 
   if (bubbleNotice && !waitingReply) {
@@ -475,21 +487,33 @@ function renderBubble() {
 }
 
 function renderBubbleName() {
-  if (!data || !data.pet) {
-    bubbleName.textContent = 'Питомец';
-    return;
-  }
-  const day = typeof data.pet.day === 'number' ? ' · день ' + data.pet.day : '';
-  bubbleName.textContent = data.pet.name + day;
+  const name = petDisplayName();
+  bubbleName.textContent = data && data.pet && typeof data.pet.day === 'number'
+    ? t('{name} · день {day}', { name: name, day: data.pet.day })
+    : name;
 }
 
 function showError(message) {
-  bubbleError.textContent = 'Не записалось: ' + message + '. Текст остался в поле.';
+  bubbleError.textContent = t('Не записалось: {error}. Текст остался в поле.', {
+    error: message
+  });
   // Полный текст — во всплывающей подсказке: в пузыре он обрезан до двух строк,
   // иначе длинная ошибка выталкивает крестик за пределы окна.
   bubbleError.title = bubbleError.textContent;
   bubbleError.hidden = false;
   layoutBubble();
+}
+
+// Обновить статичные подписи и заголовок пузыря на текущем языке.
+function applyLanguage() {
+  I18N.applyI18n(document);
+  if (currentPet) {
+    if (currentPet.name) {
+      petBuiltin.setAttribute('aria-label', I18N.petValue(currentPet, 'name') || t('Питомец'));
+    }
+  }
+  renderBubbleName();
+  if (bubbleOpen) renderBubble();
 }
 
 async function openBubble() {
@@ -543,7 +567,7 @@ async function sendMessage() {
     const answer = await window.keeper.sendMessage({ text: text, time: time });
     if (!answer || !answer.ok) {
       // Текст не очищаем: человек не должен набирать его заново.
-      showError(answer && answer.error ? answer.error : 'неизвестная ошибка');
+      showError(answer && answer.error ? answer.error : t('неизвестная ошибка'));
       return;
     }
 
@@ -848,8 +872,15 @@ async function boot() {
       if (bubbleOpen) renderBubble();
     });
     window.keeper.onAiState((state) => handleAiState(state));
+    if (window.keeper.onLanguageChanged) {
+      window.keeper.onLanguageChanged((language) => {
+        I18N.setLanguage(language);
+        applyLanguage();
+      });
+    }
   }
 
+  applyLanguage();
   touch();
 }
 

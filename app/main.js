@@ -10,6 +10,8 @@ const ai = require('./ai');
 const voice = require('./voice');
 const { buildCapsule } = require('./capsule');
 const { createPetAssets, SLOTS: PET_ASSET_SLOTS } = require('./pet-assets');
+const i18n = require('./i18n');
+const tr = i18n.t;
 
 // Вывод в консоль не должен ронять приложение: если терминал закрыли или
 // вывод шёл в оборванный канал, запись в поток даёт EPIPE. Проверки печатают
@@ -30,6 +32,8 @@ if (!process.argv.some((arg) => arg === '--user-data-dir' || arg.startsWith('--u
 
 // Файл данных: папка приложения в профиле Windows.
 const store = createStore(path.join(app.getPath('userData'), 'data.json'));
+// Язык интерфейса из сохранённых данных; до первого сохранения — русский.
+i18n.setLanguage(store.load() && store.load().language);
 
 // Ключ нейросети лежит отдельно от данных и только в зашифрованном виде.
 const secretStore = createSecretStore(path.join(app.getPath('userData'), 'ai-key.bin'), safeStorage);
@@ -70,6 +74,7 @@ function createMainWindow() {
   const { width: areaW, height: areaH } = area();
   const saved = store.load();
   const initialTheme = saved && saved.theme === 'dark' ? 'dark' : 'light';
+  const initialLanguage = i18n.normalizeLanguage(saved && saved.language);
 
   mainWindow = new BrowserWindow({
     // Не больше рабочего стола: иначе на масштабе 125% окно не влезает в экран.
@@ -77,12 +82,12 @@ function createMainWindow() {
     height: Math.min(780, areaH - 60),
     minWidth: 900,
     minHeight: 600,
-    title: 'Хранитель опыта',
+    title: tr('Хранитель опыта'),
     backgroundColor: themeBackground(initialTheme),
     show: false, // показать, когда страница готова — чтобы не мигало белым
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
-      additionalArguments: ['--keeper-theme=' + initialTheme]
+      additionalArguments: ['--keeper-theme=' + initialTheme, '--keeper-lang=' + initialLanguage]
     }
   });
 
@@ -578,8 +583,8 @@ async function readAiKey() {
   } catch (err) {
     const code = err && err.code;
     const message = code === 'NO_ENCRYPTION'
-      ? 'Шифрование Windows недоступно — сохранённый ключ прочитать нельзя.'
-      : 'Сохранённый ключ не удалось расшифровать — введите его заново в настройках.';
+      ? tr('Шифрование Windows недоступно — сохранённый ключ прочитать нельзя.')
+      : tr('Сохранённый ключ не удалось расшифровать — введите его заново в настройках.');
     return { ok: false, error: message };
   }
 }
@@ -587,14 +592,14 @@ async function readAiKey() {
 // Готова ли нейросеть к запросу. Возвращает конфиг и ключ или понятную
 // причину, почему ответа не будет (её показываем вместо ответа).
 async function prepareAi(data) {
-  const normalized = ai.normalizeConfig(data && data.ai);
+  const normalized = ai.normalizeConfig(data && data.ai, i18n.getLanguage());
   if (!normalized.ok) {
-    return { ok: false, notice: 'Настройки нейросети: ' + normalized.error };
+    return { ok: false, notice: tr('Настройки нейросети: {error}', { error: normalized.error }) };
   }
   const keyInfo = await readAiKey();
   if (!keyInfo.ok) return { ok: false, notice: keyInfo.error };
   if (normalized.config.mode === 'openrouter' && !keyInfo.key) {
-    return { ok: false, notice: 'Ключ нейросети не задан — откройте «Настройки» → «Нейросеть».' };
+    return { ok: false, notice: tr('Ключ нейросети не задан — откройте «Настройки» → «Нейросеть».') };
   }
   return { ok: true, config: normalized.config, key: keyInfo.key };
 }
@@ -603,13 +608,13 @@ function queueAiReply(targetId) {
   aiChain = aiChain.then(async () => {
     try {
       const data = store.load();
-      if (!data) throw new Error('файл данных не найден');
+      if (!data) throw new Error(tr('файл данных не найден'));
       const prep = await prepareAi(data);
       if (!prep.ok) {
         aiLastError = prep.notice;
         return;
       }
-      const built = ai.buildChatMessages(data, targetId);
+      const built = ai.buildChatMessages(data, targetId, i18n.getLanguage());
       if (!built.ok) {
         aiLastError = built.error;
         return;
@@ -618,7 +623,8 @@ function queueAiReply(targetId) {
         config: prep.config,
         apiKey: prep.key,
         messages: built.messages,
-        maxTokens: 800
+        maxTokens: 800,
+        lang: i18n.getLanguage()
       });
       if (!result.ok) {
         aiLastError = result.error;
@@ -626,7 +632,7 @@ function queueAiReply(targetId) {
       }
 
       const fresh = store.load();
-      if (!fresh || !Array.isArray(fresh.messages)) throw new Error('файл данных не найден');
+      if (!fresh || !Array.isArray(fresh.messages)) throw new Error(tr('файл данных не найден'));
       fresh.messages.push({
         id: nextMessageId(),
         from: 'pet',
@@ -637,7 +643,9 @@ function queueAiReply(targetId) {
       aiLastError = null;
       sendToAllWindows('data:changed');
     } catch (err) {
-      aiLastError = 'Не удалось получить ответ: ' + (err && err.message ? err.message : String(err));
+      aiLastError = tr('Не удалось получить ответ: {error}', {
+        error: err && err.message ? err.message : String(err)
+      });
     } finally {
       aiPending = Math.max(0, aiPending - 1);
       broadcastAiState();
@@ -699,8 +707,10 @@ function createOverlay(display) {
       preload: path.join(__dirname, 'preload.js'),
       // Проверка --pet-test / --pets-test шлёт события мыши сама и не должна
       // зависеть от настоящего курсора на рабочем столе.
-      additionalArguments: (process.argv.includes('--pet-test') || process.argv.includes('--pets-test'))
-        ? ['--pet-test'] : []
+      additionalArguments: [
+        '--keeper-lang=' + i18n.getLanguage()
+      ].concat((process.argv.includes('--pet-test') || process.argv.includes('--pets-test'))
+        ? ['--pet-test'] : [])
     }
   });
 
@@ -1121,6 +1131,19 @@ app.whenReady().then(() => {
     mergeMessages(data, store.load());
     store.save(data);
 
+    // Смена языка интерфейса: главный процесс и все окна переходят на него
+    // сразу, не дожидаясь перезапуска.
+    if (data && data.language !== undefined) {
+      const nextLanguage = i18n.normalizeLanguage(data.language);
+      if (nextLanguage !== i18n.getLanguage()) {
+        i18n.setLanguage(nextLanguage);
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.setTitle(tr('Хранитель опыта'));
+        }
+        sendToAllWindows('i18n:changed', nextLanguage);
+      }
+    }
+
     // Смена темы сразу меняет и фон окна (видно на углах и при сворачивании).
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.setBackgroundColor(themeBackground(data && data.theme));
@@ -1140,9 +1163,9 @@ app.whenReady().then(() => {
   // Свои питомцы: выбор картинок и наборов, запись файлов, чтение для обоих
   // окон и удаление. Менять ассеты может только главное окно.
   ipcMain.handle('pet:pick-asset', async (event, slot) => {
-    if (!isMainSender(event)) return { ok: false, error: 'Создавать питомцев можно только в основном окне.' };
+    if (!isMainSender(event)) return { ok: false, error: tr('Создавать питомцев можно только в основном окне.') };
     if (typeof slot !== 'string' || PET_ASSET_SLOTS.indexOf(slot) === -1) {
-      return { ok: false, error: 'Неизвестное действие питомца.' };
+      return { ok: false, error: tr('Неизвестное действие питомца.') };
     }
     try {
       let filePath = '';
@@ -1153,9 +1176,9 @@ app.whenReady().then(() => {
       if (!filePath) {
         const win = BrowserWindow.fromWebContents(event.sender) || mainWindow;
         const answer = await dialog.showOpenDialog(win, {
-          title: 'Выбрать ассет питомца',
+          title: tr('Выбрать ассет питомца'),
           properties: ['openFile'],
-          filters: [{ name: 'Картинки питомца (PNG, GIF, WebP)', extensions: ['png', 'gif', 'webp', 'apng'] }]
+          filters: [{ name: tr('Картинки питомца (PNG, GIF, WebP)'), extensions: ['png', 'gif', 'webp', 'apng'] }]
         });
         if (answer.canceled || !answer.filePaths || !answer.filePaths.length) {
           return { ok: false, canceled: true };
@@ -1164,12 +1187,14 @@ app.whenReady().then(() => {
       }
       return petAssets.readImageFile(filePath);
     } catch (err) {
-      return { ok: false, error: 'Не удалось выбрать файл: ' + (err && err.message ? err.message : String(err)) };
+      return { ok: false, error: tr('Не удалось выбрать файл: {error}', {
+        error: err && err.message ? err.message : String(err)
+      }) };
     }
   });
 
   ipcMain.handle('pet:pick-set', async (event) => {
-    if (!isMainSender(event)) return { ok: false, error: 'Загружать набор можно только в основном окне.' };
+    if (!isMainSender(event)) return { ok: false, error: tr('Загружать набор можно только в основном окне.') };
     try {
       let folderPath = '';
       if (process.argv.includes('--pets-test')) {
@@ -1178,7 +1203,7 @@ app.whenReady().then(() => {
       if (!folderPath) {
         const win = BrowserWindow.fromWebContents(event.sender) || mainWindow;
         const answer = await dialog.showOpenDialog(win, {
-          title: 'Загрузить набор питомца',
+          title: tr('Загрузить набор питомца'),
           properties: ['openDirectory']
         });
         if (answer.canceled || !answer.filePaths || !answer.filePaths.length) {
@@ -1188,16 +1213,20 @@ app.whenReady().then(() => {
       }
       return petAssets.importFolder(folderPath);
     } catch (err) {
-      return { ok: false, error: 'Не удалось загрузить набор: ' + (err && err.message ? err.message : String(err)) };
+      return { ok: false, error: tr('Не удалось загрузить набор: {error}', {
+        error: err && err.message ? err.message : String(err)
+      }) };
     }
   });
 
   ipcMain.handle('pet:save-assets', (event, payload) => {
-    if (!isMainSender(event)) return { ok: false, error: 'Сохранять питомцев можно только в основном окне.' };
+    if (!isMainSender(event)) return { ok: false, error: tr('Сохранять питомцев можно только в основном окне.') };
     try {
       return petAssets.save(payload && payload.id, payload && payload.slots);
     } catch (err) {
-      return { ok: false, error: 'Не удалось сохранить ассеты: ' + (err && err.message ? err.message : String(err)) };
+      return { ok: false, error: tr('Не удалось сохранить ассеты: {error}', {
+        error: err && err.message ? err.message : String(err)
+      }) };
     }
   });
 
@@ -1206,16 +1235,20 @@ app.whenReady().then(() => {
     try {
       return petAssets.load(petId);
     } catch (err) {
-      return { ok: false, error: 'Не удалось прочитать ассеты: ' + (err && err.message ? err.message : String(err)) };
+      return { ok: false, error: tr('Не удалось прочитать ассеты: {error}', {
+        error: err && err.message ? err.message : String(err)
+      }) };
     }
   });
 
   ipcMain.handle('pet:delete-assets', (event, petId) => {
-    if (!isMainSender(event)) return { ok: false, error: 'Удалять питомцев можно только в основном окне.' };
+    if (!isMainSender(event)) return { ok: false, error: tr('Удалять питомцев можно только в основном окне.') };
     try {
       return petAssets.remove(petId);
     } catch (err) {
-      return { ok: false, error: 'Не удалось удалить ассеты: ' + (err && err.message ? err.message : String(err)) };
+      return { ok: false, error: tr('Не удалось удалить ассеты: {error}', {
+        error: err && err.message ? err.message : String(err)
+      }) };
     }
   });
 
@@ -1226,13 +1259,13 @@ app.whenReady().then(() => {
   ipcMain.handle('chat:send', async (event, message) => {
     try {
       const data = store.load();
-      if (!data) return { ok: false, error: 'файл данных не найден' };
+      if (!data) return { ok: false, error: tr('файл данных не найден') };
       if (!Array.isArray(data.messages)) {
-        return { ok: false, error: 'в файле данных нет истории' };
+        return { ok: false, error: tr('в файле данных нет истории') };
       }
 
       const text = message && typeof message.text === 'string' ? message.text.trim() : '';
-      if (!text) return { ok: false, error: 'пустое сообщение' };
+      if (!text) return { ok: false, error: tr('пустое сообщение') };
 
       const id = nextMessageId();
       data.messages.push({
@@ -1263,14 +1296,14 @@ app.whenReady().then(() => {
   // открытый ключ обратно в окна не возвращается.
   ipcMain.handle('ai:set-key', async (_event, key) => {
     try {
-      if (typeof key !== 'string') return { ok: false, error: 'Ключ должен быть строкой.' };
+      if (typeof key !== 'string') return { ok: false, error: tr('Ключ должен быть строкой.') };
       const value = key.trim();
-      if (!value) return { ok: false, error: 'Введите ключ.' };
+      if (!value) return { ok: false, error: tr('Введите ключ.') };
       if (value.length > 4096 || /\s/.test(value)) {
-        return { ok: false, error: 'Ключ должен быть одной строкой без пробелов и переводов строк.' };
+        return { ok: false, error: tr('Ключ должен быть одной строкой без пробелов и переводов строк.') };
       }
       if (!(await secretStore.available())) {
-        return { ok: false, error: 'Шифрование Windows недоступно — ключ не сохранён.' };
+        return { ok: false, error: tr('Шифрование Windows недоступно — ключ не сохранён.') };
       }
       await secretStore.save(value);
       return { ok: true, hasKey: true };
@@ -1295,7 +1328,7 @@ app.whenReady().then(() => {
         ok: true,
         encryptionAvailable: false,
         hasKey: false,
-        keyError: 'Шифрование Windows недоступно.'
+        keyError: tr('Шифрование Windows недоступно.')
       };
     }
     try {
@@ -1306,7 +1339,7 @@ app.whenReady().then(() => {
         ok: true,
         encryptionAvailable: true,
         hasKey: false,
-        keyError: err && err.message ? err.message : 'Сохранённый ключ не удалось расшифровать.'
+        keyError: err && err.message ? err.message : tr('Сохранённый ключ не удалось расшифровать.')
       };
     }
   });
@@ -1315,12 +1348,12 @@ app.whenReady().then(() => {
   // Ключ из поля не сохраняется, а пустое поле означает «взять сохранённый».
   ipcMain.handle('ai:test', async (_event, payload) => {
     try {
-      const normalized = ai.normalizeConfig(payload && payload.config ? payload.config : {});
+      const normalized = ai.normalizeConfig(payload && payload.config ? payload.config : {}, i18n.getLanguage());
       if (!normalized.ok) return { ok: false, error: normalized.error };
 
       const typedKey = payload && typeof payload.key === 'string' ? payload.key.trim() : '';
       if (typedKey && (typedKey.length > 4096 || /\s/.test(typedKey))) {
-        return { ok: false, error: 'Ключ должен быть одной строкой без пробелов и переводов строк.' };
+        return { ok: false, error: tr('Ключ должен быть одной строкой без пробелов и переводов строк.') };
       }
 
       let key = typedKey;
@@ -1330,17 +1363,18 @@ app.whenReady().then(() => {
         key = keyInfo.key;
       }
       if (normalized.config.mode === 'openrouter' && !key) {
-        return { ok: false, error: 'Ключ нейросети не задан — вставьте ключ OpenRouter.' };
+        return { ok: false, error: tr('Ключ нейросети не задан — вставьте ключ OpenRouter.') };
       }
 
       const result = await ai.chatCompletion({
         config: normalized.config,
         apiKey: key,
-        messages: [{ role: 'user', content: 'Ответь коротко: связь есть.' }],
+        messages: [{ role: 'user', content: tr('Ответь коротко: связь есть.') }],
         // Запас токенов: моделям с размышлением нужен текст и «в уме»,
         // и в ответе, иначе 64 токена уходят на reasoning и ответ пустой.
         maxTokens: 300,
-        timeoutMs: 45000
+        timeoutMs: 45000,
+        lang: i18n.getLanguage()
       });
       if (!result.ok) return { ok: false, error: result.error };
       return { ok: true, model: normalized.config.model };
@@ -1354,19 +1388,20 @@ app.whenReady().then(() => {
   ipcMain.handle('voice:transcribe', async (event, payload) => {
     try {
       if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) {
-        return { ok: false, error: 'Голосовой ввод доступен только в основном окне.' };
+        return { ok: false, error: tr('Голосовой ввод доступен только в основном окне.') };
       }
       if (!payload || typeof payload !== 'object') {
-        return { ok: false, error: 'Некорректные данные записи.' };
+        return { ok: false, error: tr('Некорректные данные записи.') };
       }
       const cacheDir = path.join(app.getPath('userData'), 'whisper-model');
       return await voice.transcribePcm16Base64(payload.pcm16Base64, {
         sampleRate: payload.sampleRate === undefined ? 16000 : Number(payload.sampleRate),
-        cacheDir: cacheDir
+        cacheDir: cacheDir,
+        language: i18n.getLanguage()
       });
     } catch (err) {
       console.log('VOICE: failed ' + String(err && err.message ? err.message : err).slice(0, 300));
-      return { ok: false, error: 'Не удалось распознать речь. Попробуйте ещё раз.' };
+      return { ok: false, error: tr('Не удалось распознать речь. Попробуйте ещё раз.') };
     }
   });
 
@@ -1573,7 +1608,7 @@ app.whenReady().then(() => {
   // Сборка идёт здесь, окно только отдаёт текущие данные.
   ipcMain.handle('capsule:export', async (event, data) => {
     try {
-      const built = await buildCapsule(data);
+      const built = await buildCapsule(data, { language: i18n.getLanguage() });
 
       // Проверкам нужен весь путь до записи файла, а окно выбора места
       // человеку не нажать. Путь для проверок задаётся переменной окружения
@@ -1593,9 +1628,9 @@ app.whenReady().then(() => {
           String(now.getDate()).padStart(2, '0');
 
         const answer = await dialog.showSaveDialog(win, {
-          title: 'Сохранить капсулу',
+          title: tr('Сохранить капсулу'),
           defaultPath: path.join(app.getPath('downloads'), 'capsule-' + stamp + '.zip'),
-          filters: [{ name: 'Капсула опыта', extensions: ['zip'] }]
+          filters: [{ name: tr('Капсула опыта'), extensions: ['zip'] }]
         });
 
         if (answer.canceled || !answer.filePath) {
@@ -1649,6 +1684,7 @@ app.whenReady().then(() => {
   if (process.argv.includes('--pet-test')) require('./test').runPetTest({ app, store, getMain: () => mainWindow, getPetWindows: () => petEntries, petState: petState, syncPetMouseAt: syncPetMouseAt });
   if (process.argv.includes('--ai-test')) require('./test').runAiTest({ mainWindow, app, store, secretStore, ai: ai, getPetWindows: () => petEntries });
   if (process.argv.includes('--pets-test')) require('./test').runPetsTest({ mainWindow, app, store, getPetWindows: () => petEntries });
+  if (process.argv.includes('--i18n-test')) require('./test').runI18nTest({ mainWindow, app, store, getPetWindows: () => petEntries });
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {

@@ -7,6 +7,11 @@
 
 const fs = require('fs');
 const path = require('path');
+const i18n = require('./i18n');
+
+function tr(source, vars) {
+  return i18n.t(source, vars);
+}
 
 const SLOTS = ['base', 'idle', 'blink', 'walk', 'sit'];
 const EXTENSIONS = ['png', 'gif', 'webp'];
@@ -59,21 +64,21 @@ function readImageFile(filePath) {
   try {
     stat = fs.statSync(filePath);
   } catch (err) {
-    return { ok: false, error: 'Не удалось открыть файл.' };
+    return { ok: false, error: tr('Не удалось открыть файл.') };
   }
-  if (!stat.isFile()) return { ok: false, error: 'Это не файл.' };
-  if (stat.size <= 0) return { ok: false, error: 'Файл пустой.' };
+  if (!stat.isFile()) return { ok: false, error: tr('Это не файл.') };
+  if (stat.size <= 0) return { ok: false, error: tr('Файл пустой.') };
   if (stat.size > MAX_FILE_BYTES) {
-    return { ok: false, error: 'Файл больше 8 МБ — выберите картинку поменьше.' };
+    return { ok: false, error: tr('Файл больше 8 МБ — выберите картинку поменьше.') };
   }
   let buffer;
   try {
     buffer = fs.readFileSync(filePath);
   } catch (err) {
-    return { ok: false, error: 'Не удалось прочитать файл.' };
+    return { ok: false, error: tr('Не удалось прочитать файл.') };
   }
   const kind = detectKind(buffer);
-  if (!kind) return { ok: false, error: 'Формат не поддержан: нужны PNG, GIF или WebP.' };
+  if (!kind) return { ok: false, error: tr('Формат не поддержан: нужны PNG, GIF или WebP.') };
   return {
     ok: true,
     dataUrl: dataUrlFor(buffer, kind),
@@ -85,24 +90,24 @@ function readImageFile(filePath) {
 }
 
 function parseDataUrl(text) {
-  if (typeof text !== 'string') return { ok: false, error: 'Некорректный ассет.' };
+  if (typeof text !== 'string') return { ok: false, error: tr('Некорректный ассет.') };
   if (text.length > MAX_FILE_BYTES * 2 + 64) {
-    return { ok: false, error: 'Картинка больше 8 МБ — выберите поменьше.' };
+    return { ok: false, error: tr('Картинка больше 8 МБ — выберите поменьше.') };
   }
   const match = /^data:image\/(?:png|gif|webp|apng);base64,([A-Za-z0-9+/=]+)$/.exec(text);
-  if (!match) return { ok: false, error: 'Некорректный формат ассета.' };
+  if (!match) return { ok: false, error: tr('Некорректный формат ассета.') };
   let buffer;
   try {
     buffer = Buffer.from(match[1], 'base64');
   } catch (err) {
-    return { ok: false, error: 'Повреждённые данные картинки.' };
+    return { ok: false, error: tr('Повреждённые данные картинки.') };
   }
-  if (!buffer.length) return { ok: false, error: 'Пустая картинка.' };
+  if (!buffer.length) return { ok: false, error: tr('Пустая картинка.') };
   if (buffer.length > MAX_FILE_BYTES) {
-    return { ok: false, error: 'Картинка больше 8 МБ — выберите поменьше.' };
+    return { ok: false, error: tr('Картинка больше 8 МБ — выберите поменьше.') };
   }
   const kind = detectKind(buffer);
-  if (!kind) return { ok: false, error: 'Формат не поддержан: нужны PNG, GIF или WebP.' };
+  if (!kind) return { ok: false, error: tr('Формат не поддержан: нужны PNG, GIF или WebP.') };
   return { ok: true, buffer: buffer, kind: kind };
 }
 
@@ -113,10 +118,10 @@ function createPetAssets(rootDir) {
 
   function save(id, slotsByUrl) {
     if (typeof id !== 'string' || !PET_ID_RE.test(id)) {
-      return { ok: false, error: 'Некорректный идентификатор питомца.' };
+      return { ok: false, error: tr('Некорректный идентификатор питомца.') };
     }
     if (!slotsByUrl || typeof slotsByUrl !== 'object') {
-      return { ok: false, error: 'Не переданы ассеты питомца.' };
+      return { ok: false, error: tr('Не переданы ассеты питомца.') };
     }
 
     const parsed = {};
@@ -128,11 +133,11 @@ function createPetAssets(rootDir) {
       if (!result.ok) return { ok: false, error: result.error };
       total += result.buffer.length;
       if (total > MAX_TOTAL_BYTES) {
-        return { ok: false, error: 'Набор больше 24 МБ — уменьшите картинки.' };
+        return { ok: false, error: tr('Набор больше 24 МБ — уменьшите картинки.') };
       }
       parsed[slot] = result;
     }
-    if (!parsed.base) return { ok: false, error: 'Нужен основной ассет «Питомец».' };
+    if (!parsed.base) return { ok: false, error: tr('Нужен основной ассет «Питомец».') };
 
     const target = petDir(id);
     const temp = target + '.tmp';
@@ -152,7 +157,9 @@ function createPetAssets(rootDir) {
       return { ok: true, assets: assets, totalBytes: total };
     } catch (err) {
       try { fs.rmSync(temp, { recursive: true, force: true }); } catch (ignored) { /* могло не быть */ }
-      return { ok: false, error: 'Не удалось сохранить ассеты: ' + (err && err.message ? err.message : String(err)) };
+      return { ok: false, error: tr('Не удалось сохранить ассеты: {error}', {
+        error: err && err.message ? err.message : String(err)
+      }) };
     }
   }
 
@@ -160,14 +167,14 @@ function createPetAssets(rootDir) {
   // и расширениям, поэтому лишние файлы в папке не показываются.
   function load(id) {
     if (typeof id !== 'string' || !PET_ID_RE.test(id)) {
-      return { ok: false, error: 'Некорректный идентификатор питомца.' };
+      return { ok: false, error: tr('Некорректный идентификатор питомца.') };
     }
     let entries;
     try {
       entries = fs.readdirSync(petDir(id), { withFileTypes: true });
     } catch (err) {
       if (err && err.code === 'ENOENT') return { ok: true, slots: {} };
-      return { ok: false, error: 'Не удалось прочитать ассеты питомца.' };
+      return { ok: false, error: tr('Не удалось прочитать ассеты питомца.') };
     }
 
     const slots = {};
@@ -194,13 +201,15 @@ function createPetAssets(rootDir) {
 
   function remove(id) {
     if (typeof id !== 'string' || !PET_ID_RE.test(id)) {
-      return { ok: false, error: 'Некорректный идентификатор питомца.' };
+      return { ok: false, error: tr('Некорректный идентификатор питомца.') };
     }
     try {
       fs.rmSync(petDir(id), { recursive: true, force: true });
       return { ok: true };
     } catch (err) {
-      return { ok: false, error: 'Не удалось удалить файлы: ' + (err && err.message ? err.message : String(err)) };
+      return { ok: false, error: tr('Не удалось удалить файлы: {error}', {
+        error: err && err.message ? err.message : String(err)
+      }) };
     }
   }
 
@@ -211,9 +220,9 @@ function createPetAssets(rootDir) {
     try {
       stat = fs.statSync(folderPath);
     } catch (err) {
-      return { ok: false, error: 'Папка не найдена.' };
+      return { ok: false, error: tr('Папка не найдена.') };
     }
-    if (!stat.isDirectory()) return { ok: false, error: 'Выберите папку с набором питомца.' };
+    if (!stat.isDirectory()) return { ok: false, error: tr('Выберите папку с набором питомца.') };
 
     const slots = {};
     const unmatched = [];
@@ -265,11 +274,11 @@ function createPetAssets(rootDir) {
     };
     walk(folderPath, 0);
 
-    if (tooBig) return { ok: false, error: 'Набор больше 24 МБ — уменьшите картинки.' };
+    if (tooBig) return { ok: false, error: tr('Набор больше 24 МБ — уменьшите картинки.') };
     if (!Object.keys(slots).length) {
       return {
         ok: false,
-        error: 'В папке не нашлось подходящих картинок. Назовите файлы pet, idle, blink, walk, sit (по-русски: питомец, простой, моргание, ходьба, сидит).'
+        error: tr('В папке не нашлось подходящих картинок. Назовите файлы pet, idle, blink, walk, sit (по-русски: питомец, простой, моргание, ходьба, сидит).')
       };
     }
     return {

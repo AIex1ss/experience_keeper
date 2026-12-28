@@ -6,6 +6,12 @@
 
 'use strict';
 
+const i18n = require('./i18n');
+
+function tr(lang, source, vars) {
+  return i18n.translate(lang, source, vars);
+}
+
 const MODEL_ID = 'onnx-community/whisper-small';
 const TARGET_SAMPLE_RATE = 16000;
 const MIN_SECONDS = 0.25;
@@ -38,8 +44,8 @@ const TRANSCRIBE_OPTIONS = Object.freeze({
 let transcriberPromise = null;
 let transcriberCacheDir = '';
 
-function friendlyModelError() {
-  return 'Не удалось загрузить модель распознавания речи. Проверьте интернет и попробуйте ещё раз.';
+function friendlyModelError(lang) {
+  return tr(lang, 'Не удалось загрузить модель распознавания речи. Проверьте интернет и попробуйте ещё раз.');
 }
 
 async function getTranscriber(cacheDir) {
@@ -69,28 +75,28 @@ async function getTranscriber(cacheDir) {
   return loading;
 }
 
-function decodeBase64Pcm16(text) {
+function decodeBase64Pcm16(text, lang) {
   if (typeof text !== 'string') {
-    return { ok: false, error: 'Некорректные данные записи.' };
+    return { ok: false, error: tr(lang, 'Некорректные данные записи.') };
   }
   if (!text) {
-    return { ok: false, error: 'Запись пустая — скажите что-нибудь.' };
+    return { ok: false, error: tr(lang, 'Запись пустая — скажите что-нибудь.') };
   }
   if (text.length > MAX_BASE64_CHARS) {
-    return { ok: false, error: 'Запись слишком длинная — до 60 секунд.' };
+    return { ok: false, error: tr(lang, 'Запись слишком длинная — до 60 секунд.') };
   }
   if (text.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(text)) {
-    return { ok: false, error: 'Повреждённые данные записи. Попробуйте записать ещё раз.' };
+    return { ok: false, error: tr(lang, 'Повреждённые данные записи. Попробуйте записать ещё раз.') };
   }
 
   let bytes;
   try {
     bytes = Buffer.from(text, 'base64');
   } catch (err) {
-    return { ok: false, error: 'Повреждённые данные записи. Попробуйте записать ещё раз.' };
+    return { ok: false, error: tr(lang, 'Повреждённые данные записи. Попробуйте записать ещё раз.') };
   }
   if (!bytes.length || bytes.length % 2 !== 0) {
-    return { ok: false, error: 'Повреждённые данные записи. Попробуйте записать ещё раз.' };
+    return { ok: false, error: tr(lang, 'Повреждённые данные записи. Попробуйте записать ещё раз.') };
   }
 
   const samples = new Float32Array(bytes.length / 2);
@@ -201,35 +207,36 @@ function preprocessSamples(samples, sampleRate) {
   return out;
 }
 
-function normalizeResult(output) {
+function normalizeResult(output, lang) {
   const text = output && typeof output.text === 'string'
     ? output.text.replace(/\s+/g, ' ').trim().slice(0, MAX_TEXT_LENGTH)
     : '';
   if (!text) {
-    return { ok: false, error: 'Речь не распознана — попробуйте ещё раз.' };
+    return { ok: false, error: tr(lang, 'Речь не распознана — попробуйте ещё раз.') };
   }
   return { ok: true, text: text };
 }
 
 async function transcribeSamples(samples, options) {
   const opts = options || {};
+  const lang = opts.language;
   if (!(samples instanceof Float32Array)) {
-    return { ok: false, error: 'Некорректные данные записи.' };
+    return { ok: false, error: tr(lang, 'Некорректные данные записи.') };
   }
   const rate = opts.sampleRate === undefined ? TARGET_SAMPLE_RATE : Number(opts.sampleRate);
   if (!Number.isFinite(rate) || rate < 8000 || rate > 96000) {
-    return { ok: false, error: 'Неподдерживаемая частота записи.' };
+    return { ok: false, error: tr(lang, 'Неподдерживаемая частота записи.') };
   }
 
   const duration = samples.length / rate;
   if (duration < MIN_SECONDS) {
-    return { ok: false, error: 'Слишком короткая запись — скажите хотя бы пару слов.' };
+    return { ok: false, error: tr(lang, 'Слишком короткая запись — скажите хотя бы пару слов.') };
   }
   if (duration > MAX_SECONDS + 0.05) {
-    return { ok: false, error: 'Запись слишком длинная — до 60 секунд.' };
+    return { ok: false, error: tr(lang, 'Запись слишком длинная — до 60 секунд.') };
   }
   if (audioPeak(samples) < MIN_PEAK) {
-    return { ok: false, error: 'Слишком тихо — проверьте микрофон и попробуйте ещё раз.' };
+    return { ok: false, error: tr(lang, 'Слишком тихо — проверьте микрофон и попробуйте ещё раз.') };
   }
 
   const mono = rate === TARGET_SAMPLE_RATE
@@ -238,21 +245,25 @@ async function transcribeSamples(samples, options) {
 
   const prepared = preprocessSamples(mono, TARGET_SAMPLE_RATE);
   if (prepared.length < TARGET_SAMPLE_RATE * MIN_SECONDS) {
-    return { ok: false, error: 'Слишком короткая запись — скажите хотя бы пару слов.' };
+    return { ok: false, error: tr(lang, 'Слишком короткая запись — скажите хотя бы пару слов.') };
   }
+
+  const runOptions = Object.assign({}, TRANSCRIBE_OPTIONS, {
+    language: i18n.whisperLanguage(lang === undefined ? i18n.getLanguage() : lang)
+  });
 
   // Тестовый путь: проверки могут подставить свою функцию вместо модели.
   if (typeof opts.transcriber === 'function') {
     try {
-      const output = await opts.transcriber(prepared, TRANSCRIBE_OPTIONS);
-      return normalizeResult(output);
+      const output = await opts.transcriber(prepared, runOptions);
+      return normalizeResult(output, lang);
     } catch (err) {
-      return { ok: false, error: 'Не удалось распознать речь. Попробуйте ещё раз.' };
+      return { ok: false, error: tr(lang, 'Не удалось распознать речь. Попробуйте ещё раз.') };
     }
   }
 
   if (!opts.cacheDir) {
-    return { ok: false, error: 'Не удалось подготовить распознавание речи.' };
+    return { ok: false, error: tr(lang, 'Не удалось подготовить распознавание речи.') };
   }
 
   let transcriber;
@@ -260,27 +271,28 @@ async function transcribeSamples(samples, options) {
     transcriber = await getTranscriber(opts.cacheDir);
   } catch (err) {
     console.log('VOICE: model load failed ' + String(err && err.message ? err.message : err).slice(0, 300));
-    return { ok: false, error: friendlyModelError() };
+    return { ok: false, error: friendlyModelError(lang) };
   }
 
   try {
-    const output = await transcriber(prepared, TRANSCRIBE_OPTIONS);
-    return normalizeResult(output);
+    const output = await transcriber(prepared, runOptions);
+    return normalizeResult(output, lang);
   } catch (err) {
     console.log('VOICE: transcribe failed ' + String(err && err.message ? err.message : err).slice(0, 300));
-    return { ok: false, error: 'Не удалось распознать речь. Попробуйте ещё раз.' };
+    return { ok: false, error: tr(lang, 'Не удалось распознать речь. Попробуйте ещё раз.') };
   }
 }
 
 async function transcribePcm16Base64(base64, options) {
   const opts = options || {};
-  const decoded = decodeBase64Pcm16(base64);
+  const decoded = decodeBase64Pcm16(base64, opts.language);
   if (!decoded.ok) return decoded;
   const rate = opts.sampleRate === undefined ? TARGET_SAMPLE_RATE : Number(opts.sampleRate);
   return transcribeSamples(decoded.samples, {
     sampleRate: rate,
     cacheDir: opts.cacheDir,
-    transcriber: opts.transcriber
+    transcriber: opts.transcriber,
+    language: opts.language
   });
 }
 

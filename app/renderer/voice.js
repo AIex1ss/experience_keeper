@@ -8,11 +8,15 @@
   const TARGET_RATE = 16000;
   const MAX_SECONDS = 60;
 
+  function translate(source) {
+    return window.KeeperI18n ? window.KeeperI18n.t(source) : source;
+  }
+
   // Линейная передискретизация: если AudioContext не дал 16 кГц, приводим сами.
   // Для короткой фразы этого достаточно, а лишних зависимостей не нужно.
   function resampleLinear(input, fromRate, toRate) {
     if (!(fromRate > 0) || !(toRate > 0)) {
-      throw new Error('Неподдерживаемая частота записи.');
+      throw new Error(translate('Неподдерживаемая частота записи.'));
     }
     if (fromRate === toRate) return input;
     if (!input || !input.length) return new Float32Array(0);
@@ -69,7 +73,7 @@
 
   async function startCapture() {
     if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
-      const err = new Error('Микрофон недоступен в этом окне.');
+      const err = new Error(translate('Микрофон недоступен в этом окне.'));
       err.name = 'NotSupportedError';
       throw err;
     }
@@ -92,7 +96,7 @@
     let levelBuffer = null;
 
     try {
-      if (!AudioCtor) throw new Error('Нет доступа к аудио.');
+      if (!AudioCtor) throw new Error(translate('Нет доступа к аудио.'));
       // Просим сразу 16 кГц — Whisper работает с такой частотой. Если система
       // не дала, браузер использует свою частоту, а мы передискретизируем в stop().
       try {

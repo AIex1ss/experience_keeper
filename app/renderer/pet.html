@@ -2,6 +2,16 @@
 <html lang="ru" data-theme="light">
 <head>
 <meta charset="utf-8">
+<script src="../locales/en.js"></script>
+<script src="../locales/zh.js"></script>
+<script src="../locales/es.js"></script>
+<script src="../locales/de.js"></script>
+<script src="../i18n.js"></script>
+<script>
+if (window.KeeperI18n) {
+  window.KeeperI18n.setLanguage(window.keeper ? window.keeper.initialLanguage : 'ru');
+}
+</script>
 <link rel="stylesheet" href="pet.css">
 </head>
 <body>
@@ -9,25 +19,25 @@
   <!-- Пузырь мини-чата: открывается по клику на питомца -->
   <div class="bubble" id="bubble" hidden>
     <div class="bubble-head">
-      <span class="bubble-name" id="bubble-name">Питомец</span>
-      <button class="bubble-close" id="bubble-close" type="button" aria-label="Закрыть">×</button>
+      <span class="bubble-name" id="bubble-name" data-i18n="Питомец">Питомец</span>
+      <button class="bubble-close" id="bubble-close" type="button" aria-label="Закрыть" data-i18n-aria-label="Закрыть">×</button>
     </div>
 
     <div class="bubble-list" id="bubble-list"></div>
 
-    <div class="bubble-note" id="bubble-note" hidden>
+    <div class="bubble-note" id="bubble-note" hidden data-i18n="Ключ нейросети не задан — откройте «Настройки» → «Нейросеть».">
       Ключ нейросети не задан — откройте «Настройки» → «Нейросеть».
     </div>
 
     <form class="bubble-form" id="bubble-form">
       <input class="bubble-input" id="bubble-input" type="text" maxlength="400"
-             placeholder="Написать…" autocomplete="off">
-      <button class="bubble-send" id="bubble-send" type="submit" aria-label="Отправить">→</button>
+             placeholder="Написать…" data-i18n-placeholder="Написать…" autocomplete="off">
+      <button class="bubble-send" id="bubble-send" type="submit" aria-label="Отправить" data-i18n-aria-label="Отправить">→</button>
     </form>
 
     <div class="bubble-error" id="bubble-error" hidden></div>
 
-    <button class="bubble-open" id="bubble-open" type="button">Открыть полностью</button>
+    <button class="bubble-open" id="bubble-open" type="button" data-i18n="Открыть полностью">Открыть полностью</button>
   </div>
 
   <!-- Тело питомца: шаг — на .pet-body, дыхание — внутри, чтобы не спорили -->
@@ -35,7 +45,7 @@
     <div class="pet-breathe">
       <div class="shadow"></div>
       <div class="pet-art">
-        <svg id="pet-builtin" viewBox="0 0 200 200" aria-label="Питомец">
+        <svg id="pet-builtin" viewBox="0 0 200 200" aria-label="Питомец" data-i18n-aria-label="Питомец">
           <defs>
             <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
               <stop id="pet-grad-top" offset="0" stop-color="#A6DCBB"/><stop id="pet-grad-bottom" offset="1" stop-color="#5DA57C"/>
