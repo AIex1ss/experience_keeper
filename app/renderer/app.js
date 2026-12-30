@@ -922,7 +922,7 @@ function wireChat() {
 /* ================= голосовой ввод ================= */
 
 // Запись идёт в окне (renderer/voice.js), распознавание — в главном процессе
-// (Whisper, voice.js). Распознанный текст вставляется в поле сообщения, а не
+// (TinyASR, voice.js). Распознанный текст вставляется в поле сообщения, а не
 // отправляется сам: человек может проверить его и исправить.
 let voiceRecorder = null;
 let voiceStarting = false;
@@ -1115,7 +1115,7 @@ async function stopVoiceRecording() {
 
   voiceTranscribing = true;
   updateVoiceButton();
-  setVoiceStatus(t('Распознаю речь… При первом запуске скачивается модель (~250 МБ), это может занять пару минут.'), '');
+  setVoiceStatus(t('Распознаю речь… При первом использовании языка скачивается модель (~35 МБ), это может занять пару минут.'), '');
 
   try {
     const result = await window.keeper.transcribeVoice(recorded.pcm16Base64, recorded.sampleRate);

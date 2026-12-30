@@ -19,7 +19,6 @@
     de: 'Deutsch'
   };
   const HTML_LANG = { ru: 'ru', en: 'en', zh: 'zh-CN', es: 'es', de: 'de' };
-  const WHISPER_LANGUAGE = { ru: 'russian', en: 'english', zh: 'chinese', es: 'spanish', de: 'german' };
 
   // Числительные для счётчиков: в каждом языке свои формы.
   const PLURAL_UNITS = {
@@ -123,10 +122,6 @@
 
   function resetMissing() {
     for (const code of Object.keys(missing)) missing[code].clear();
-  }
-
-  function whisperLanguage(value) {
-    return WHISPER_LANGUAGE[resolveLanguage(value)] || 'russian';
   }
 
   function pluralWord(code, n, forms) {
@@ -413,7 +408,6 @@
     hasTranslation: hasTranslation,
     getMissing: getMissing,
     resetMissing: resetMissing,
-    whisperLanguage: whisperLanguage,
     locale: function () { return current; },
     shortMonths: function (lang) {
       return (SHORT_MONTHS[resolveLanguage(lang)] || SHORT_MONTHS.ru).slice();

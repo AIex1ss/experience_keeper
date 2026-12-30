@@ -1,18 +1,19 @@
-// Распознавание голоса на этом компьютере: локальный Whisper через
-// @huggingface/transformers. Работает в главном процессе, без ключей и без
-// отправки аудио в сеть; модель один раз скачивается в папку данных.
+// Распознавание голоса на этом компьютере: локальный TinyASR через WASM.
+// Работает в главном процессе, без ключей и без отправки аудио в сеть;
+// модель выбранного языка один раз скачивается в папку данных.
 //
 // Окно присылает PCM 16 кГц (Int16 little-endian в base64), получает текст.
 
 'use strict';
 
 const i18n = require('./i18n');
+const tinyasr = require('./tinyasr');
 
 function tr(lang, source, vars) {
   return i18n.translate(lang, source, vars);
 }
 
-const MODEL_ID = 'onnx-community/whisper-small';
+const ENGINE = 'tinyasr';
 const TARGET_SAMPLE_RATE = 16000;
 const MIN_SECONDS = 0.25;
 const MAX_SECONDS = 60;
@@ -27,52 +28,14 @@ const TRIM_RELATIVE_THRESHOLD = 0.08;
 const TRIM_MIN_THRESHOLD = 0.0012;
 const NORMALIZE_PEAK = 0.9;
 
-// Параметры декодирования Whisper: модель small точнее base на русском, а
-// no_repeat_ngram_size и max_new_tokens не дают ей зацикливаться на тишине,
-// шуме или неразборчивой речи (вместо текста раньше могло быть 25 секунд
-// повторов одной фразы).
+// Параметры декодирования TinyASR: beam 4 — штатное качество полного
+// прохода по файлу (beam 1 — жадный и самый быстрый).
 const TRANSCRIBE_OPTIONS = Object.freeze({
-  language: 'russian',
-  task: 'transcribe',
-  chunk_length_s: 30,
-  stride_length_s: 5,
-  max_new_tokens: 256,
-  no_repeat_ngram_size: 4,
-  repetition_penalty: 1.05
+  beam: 4
 });
-
-let transcriberPromise = null;
-let transcriberCacheDir = '';
 
 function friendlyModelError(lang) {
   return tr(lang, 'Не удалось загрузить модель распознавания речи. Проверьте интернет и попробуйте ещё раз.');
-}
-
-async function getTranscriber(cacheDir) {
-  const dir = String(cacheDir || '');
-  if (!dir) throw new Error('cacheDir is empty');
-  if (transcriberPromise && transcriberCacheDir === dir) return transcriberPromise;
-  if (transcriberPromise) {
-    // Другая папка кэша — перезагружаем только для проверок; в приложении она одна.
-    transcriberPromise = null;
-  }
-  transcriberCacheDir = dir;
-  const loading = (async () => {
-    const mod = await import('@huggingface/transformers');
-    return mod.pipeline('automatic-speech-recognition', MODEL_ID, {
-      dtype: 'q8',
-      device: 'cpu',
-      cache_dir: dir
-    });
-  })();
-  transcriberPromise = loading;
-  loading.catch(() => {
-    if (transcriberPromise === loading) {
-      transcriberPromise = null;
-      transcriberCacheDir = '';
-    }
-  });
-  return loading;
 }
 
 function decodeBase64Pcm16(text, lang) {
@@ -138,7 +101,7 @@ function audioPeak(samples) {
 }
 
 // Отрезает тишину по краям записи, оставляя запас 0.25 с, чтобы не срезать
-// тихие согласные. Это уменьшает «выдумки» Whisper на длинных паузах.
+// тихие согласные. Это уменьшает «выдумки» модели на длинных паузах.
 // Порог адаптивный: считается от самой громкой рамки записи (25 мс).
 function trimSilence(samples, sampleRate) {
   if (!samples || !samples.length) return samples;
@@ -248,8 +211,11 @@ async function transcribeSamples(samples, options) {
     return { ok: false, error: tr(lang, 'Слишком короткая запись — скажите хотя бы пару слов.') };
   }
 
+  const code = i18n.normalizeLanguage(lang === undefined ? i18n.getLanguage() : lang);
+  const languageSpec = tinyasr.languageFor(code);
   const runOptions = Object.assign({}, TRANSCRIBE_OPTIONS, {
-    language: i18n.whisperLanguage(lang === undefined ? i18n.getLanguage() : lang)
+    language: languageSpec.lang,
+    model: languageSpec.model
   });
 
   // Тестовый путь: проверки могут подставить свою функцию вместо модели.
@@ -266,17 +232,17 @@ async function transcribeSamples(samples, options) {
     return { ok: false, error: tr(lang, 'Не удалось подготовить распознавание речи.') };
   }
 
-  let transcriber;
+  let model;
   try {
-    transcriber = await getTranscriber(opts.cacheDir);
+    model = await tinyasr.getModel(code, opts.cacheDir);
   } catch (err) {
     console.log('VOICE: model load failed ' + String(err && err.message ? err.message : err).slice(0, 300));
     return { ok: false, error: friendlyModelError(lang) };
   }
 
   try {
-    const output = await transcriber(prepared, runOptions);
-    return normalizeResult(output, lang);
+    const text = tinyasr.transcribe(model, languageSpec.lang, prepared, TRANSCRIBE_OPTIONS);
+    return normalizeResult({ text: text }, lang);
   } catch (err) {
     console.log('VOICE: transcribe failed ' + String(err && err.message ? err.message : err).slice(0, 300));
     return { ok: false, error: tr(lang, 'Не удалось распознать речь. Попробуйте ещё раз.') };
@@ -297,7 +263,7 @@ async function transcribePcm16Base64(base64, options) {
 }
 
 module.exports = {
-  MODEL_ID,
+  ENGINE,
   TARGET_SAMPLE_RATE,
   MIN_SECONDS,
   MAX_SECONDS,

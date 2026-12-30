@@ -20,18 +20,16 @@
       "store.js",
       "secret.js",
       "ai.js",
+      "i18n.js",
+      "locales/**/*",
       "voice.js",
+      "tinyasr.js",
+      "tinyasr/**/*",
       "capsule.js",
       "pet-assets.js",
       "test.js",
       "renderer/**/*",
       "package.json"
-    ],
-    "asarUnpack": [
-      "node_modules/onnxruntime-node/**",
-      "node_modules/sharp/**",
-      "node_modules/@img/**",
-      "node_modules/@huggingface/tokenizers/**"
     ],
     "win": {
       "target": [
@@ -58,7 +56,6 @@
     "electron-builder": "^26.18.0"
   },
   "dependencies": {
-    "@huggingface/transformers": "4.3.2",
     "jszip": "^3.10.2"
   }
 }

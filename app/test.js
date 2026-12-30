@@ -2734,6 +2734,7 @@ async function runAiTest({ mainWindow, app, store, secretStore, ai, getPetWindow
   const dataFile = store.file();
   const keyFile = secretStore.file();
   const voice = require('./voice');
+  const tinyasr = require('./tinyasr');
   const EXPECTED_MODELS = [
     'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
     'openrouter/free',
@@ -3094,7 +3095,8 @@ async function runAiTest({ mainWindow, app, store, secretStore, ai, getPetWindow
       guide.text.indexOf('VPN') !== -1 && guide.text.indexOf('403') !== -1 &&
       guide.text.indexOf('sk-or-') !== -1 &&
       guide.text.indexOf('иконку микрофона') !== -1 &&
-      guide.text.indexOf('250 МБ') !== -1 &&
+      guide.text.indexOf('TinyASR') !== -1 &&
+      guide.text.indexOf('35 МБ') !== -1 &&
       guide.text.indexOf('Проверить связь') !== -1,
       JSON.stringify({ steps: guide.steps, active: guide.activeScreen }));
     check('в инструкции есть только разрешённая ссылка на ключи OpenRouter',
@@ -3173,14 +3175,31 @@ async function runAiTest({ mainWindow, app, store, secretStore, ai, getPetWindow
       Math.abs(preparedSum / prepared.length) < 0.001,
       JSON.stringify({ length: prepared.length, peak: preparedPeak,
         mean: preparedSum / prepared.length }));
-    check('распознавание использует Whisper small и защиту от повторов',
-      voice.MODEL_ID === 'onnx-community/whisper-small' &&
-      voice.TRANSCRIBE_OPTIONS.language === 'russian' &&
-      voice.TRANSCRIBE_OPTIONS.chunk_length_s === 30 &&
-      voice.TRANSCRIBE_OPTIONS.max_new_tokens === 256 &&
-      voice.TRANSCRIBE_OPTIONS.no_repeat_ngram_size === 4 &&
-      voice.TRANSCRIBE_OPTIONS.repetition_penalty > 1,
-      JSON.stringify({ model: voice.MODEL_ID, options: voice.TRANSCRIBE_OPTIONS }));
+    const bundled = [
+      ['tinyasr-relaxed.wasm', 881201, '02f5b68c069a71596817992adfdfeb1657e979b39fdb9463c48ecbef7acf1e1d'],
+      ['tinyasr.wasm', 885977, 'feaf674f85b66ff80243397f3c10f103d5eef92ffae277490601ea45af2eb0e7'],
+      ['silero_vad.onnx.gz', 1936861, '4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13'],
+      ['tinypar.tpar.gz', 714848, 'e8b35212b43fd673de7fd86ced813fe44a2b126132a52b1c394d227e04917f4c'],
+      ['LICENSE', 11358, 'cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30']
+    ];
+    const bundledBad = bundled.filter(([name, size, hash]) => {
+      const file = path.join(__dirname, 'tinyasr', name);
+      if (!fs.existsSync(file)) return true;
+      const bytes = fs.readFileSync(file);
+      return bytes.length !== size || tinyasr.sha256(bytes) !== hash;
+    }).map(([name]) => name);
+    check('ресурсы TinyASR на месте и совпадают с закреплённым коммитом',
+      bundledBad.length === 0, bundledBad.join(', '));
+    check('распознавание использует TinyASR с моделью под язык',
+      voice.ENGINE === 'tinyasr' &&
+      voice.TRANSCRIBE_OPTIONS.beam === 4 &&
+      tinyasr.languageFor('ru').model === 'en-ru-uk' &&
+      tinyasr.languageFor('en').lang === 'en' &&
+      tinyasr.languageFor('de').model === 'fr-de' &&
+      tinyasr.languageFor('es').model === 'en-es-it-pt' &&
+      tinyasr.languageFor('zh').lang === 'zh-Hans' &&
+      tinyasr.MODEL_BASE_URL.indexOf(tinyasr.UPSTREAM_COMMIT) !== -1,
+      JSON.stringify({ engine: voice.ENGINE, options: voice.TRANSCRIBE_OPTIONS }));
     let injectedLength = 0;
     let injectedOptions = null;
     const injected = await voice.transcribeSamples(sine(1, 8000, 0.2), {
@@ -3191,12 +3210,26 @@ async function runAiTest({ mainWindow, app, store, secretStore, ai, getPetWindow
         return { text: '  Привет,\n это   проверка.  ' };
       }
     });
-    check('в распознавание уходит 16 кГц с защитой от повторов, текст нормализуется',
+    check('в распознавание уходит 16 кГц с кодом языка TinyASR, текст нормализуется',
       injected.ok && injected.text === 'Привет, это проверка.' &&
       injectedLength === 16000 && injectedOptions &&
-      injectedOptions.no_repeat_ngram_size === 4,
+      injectedOptions.language === 'ru' &&
+      injectedOptions.model === 'en-ru-uk' && injectedOptions.beam === 4,
       JSON.stringify({ result: injected, length: injectedLength,
         options: injectedOptions }));
+    let zhOptions = null;
+    const injectedZh = await voice.transcribeSamples(sine(1, 16000, 0.2), {
+      sampleRate: 16000,
+      language: 'zh',
+      transcriber: async (audio, options) => {
+        zhOptions = options;
+        return { text: ' 你好， 世界。 ' };
+      }
+    });
+    check('китайский уходит с кодом zh-Hans и моделью zh',
+      injectedZh.ok && zhOptions &&
+      zhOptions.language === 'zh-Hans' && zhOptions.model === 'zh',
+      JSON.stringify(zhOptions));
 
     const voiceUi = await mainJs(`(() => {
       const samples = new Float32Array(1600);
@@ -3853,7 +3886,7 @@ async function runI18nTest({ mainWindow, app, store, getPetWindows }) {
   const { buildCapsule } = require('./capsule');
 
   const LANGS = ['en', 'zh', 'es', 'de'];
-  const WHISPER_LANG = { en: 'english', zh: 'chinese', es: 'spanish', de: 'german' };
+  const TINYASR_LANG = { en: 'en', zh: 'zh-Hans', es: 'es', de: 'de' };
   const SEARCH_QUERY = { en: 'quarterly', zh: '季度', es: 'trimestral', de: 'Quartalsbericht' };
   const AI_QUERY = {
     en: 'What helped with the quarterly report?',
@@ -4458,7 +4491,7 @@ async function runI18nTest({ mainWindow, app, store, getPetWindows }) {
         }));
     }
 
-    // --- 7. Голос: язык Whisper и понятные ошибки ---
+    // --- 7. Голос: код языка TinyASR и понятные ошибки ---
     const voiceSamples = new Float32Array(32000);
     for (let i = 0; i < voiceSamples.length; i += 1) {
       voiceSamples[i] = Math.sin(i / 20) * 0.2;
@@ -4477,12 +4510,12 @@ async function runI18nTest({ mainWindow, app, store, getPetWindows }) {
         }
       });
       const empty = voice.decodeBase64Pcm16('', lang);
-      check(lang + ': голосовой ввод берёт язык Whisper и переводит ошибки',
+      check(lang + ': голосовой ввод берёт код языка TinyASR и переводит ошибки',
         short.ok === false &&
         short.error === i18n.translate(lang, 'Слишком короткая запись — скажите хотя бы пару слов.') &&
         empty.ok === false &&
         empty.error === i18n.translate(lang, 'Запись пустая — скажите что-нибудь.') &&
-        okRes.ok === true && okRes.text === 'ok' && seenLanguage === WHISPER_LANG[lang],
+        okRes.ok === true && okRes.text === 'ok' && seenLanguage === TINYASR_LANG[lang],
         JSON.stringify({ short: short.error, empty: empty.error, seenLanguage: seenLanguage }));
     }
 

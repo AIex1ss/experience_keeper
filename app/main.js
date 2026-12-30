@@ -1384,7 +1384,7 @@ app.whenReady().then(() => {
   });
 
   // Голосовой ввод: локальное распознавание речи в главном процессе.
-  // Звук никуда не отправляется; модель Whisper кэшируется в папке данных.
+  // Звук никуда не отправляется; модель TinyASR выбранного языка кэшируется в папке данных.
   ipcMain.handle('voice:transcribe', async (event, payload) => {
     try {
       if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) {
@@ -1393,7 +1393,7 @@ app.whenReady().then(() => {
       if (!payload || typeof payload !== 'object') {
         return { ok: false, error: tr('Некорректные данные записи.') };
       }
-      const cacheDir = path.join(app.getPath('userData'), 'whisper-model');
+      const cacheDir = path.join(app.getPath('userData'), 'tinyasr-model');
       return await voice.transcribePcm16Base64(payload.pcm16Base64, {
         sampleRate: payload.sampleRate === undefined ? 16000 : Number(payload.sampleRate),
         cacheDir: cacheDir,
